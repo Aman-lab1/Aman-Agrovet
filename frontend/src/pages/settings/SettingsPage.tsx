@@ -59,13 +59,12 @@ export function SettingsPage() {
   const [batchNotes, setBatchNotes] = useState('');
 
   // User form state
+  const [editingUser, setEditingUser] = useState<AppUser | null>(null);
   const [newUsername, setNewUsername] = useState('');
   const [newFullName, setNewFullName] = useState('');
   const [newPasscode, setNewPasscode] = useState('');
   const [newRole, setNewRole] = useState<UserRole>('manager');
-  const [addToEmployeeRoster, setAddToEmployeeRoster] = useState(false);
-  const [empDesignation, setEmpDesignation] = useState('Farm Supervisor');
-  const [empMonthlySalary, setEmpMonthlySalary] = useState('0');
+  const [newDefaultHouseId, setNewDefaultHouseId] = useState<string>('');
 
   const [submitting, setSubmitting] = useState(false);
 
@@ -172,38 +171,47 @@ export function SettingsPage() {
     }
   }
 
-  async function handleCreateUser(e: FormEvent) {
+  async function handleSaveUser(e: FormEvent) {
     e.preventDefault();
     setBanner(null);
     setSubmitting(true);
+    const defaultHouseId = newDefaultHouseId ? Number(newDefaultHouseId) : null;
     try {
-      await createUser({
-        username: newUsername,
-        fullName: newFullName,
-        passcode: newPasscode,
-        role: newRole,
-        addToEmployeeRoster,
-        designation: addToEmployeeRoster ? empDesignation : undefined,
-        monthlySalary: addToEmployeeRoster ? Number(empMonthlySalary || '0') : undefined,
-      });
-      setBanner({
-        type: 'success',
-        text: addToEmployeeRoster
-          ? `Created user login "${newUsername}" and added to Employee Roster.`
-          : `Created user login "${newUsername}".`,
-      });
+      if (editingUser) {
+        await updateUser(editingUser.id, {
+          fullName: newFullName,
+          role: newRole,
+          defaultHouseId,
+          reason: 'Updated user details / default house',
+        });
+        setBanner({
+          type: 'success',
+          text: `Updated user "${editingUser.username}".`,
+        });
+      } else {
+        await createUser({
+          username: newUsername,
+          fullName: newFullName,
+          passcode: newPasscode,
+          role: newRole,
+          defaultHouseId,
+        });
+        setBanner({
+          type: 'success',
+          text: `Created user login "${newUsername}".`,
+        });
+      }
+      setEditingUser(null);
       setNewUsername('');
       setNewFullName('');
       setNewPasscode('');
       setNewRole('manager');
-      setAddToEmployeeRoster(false);
-      setEmpDesignation('Farm Supervisor');
-      setEmpMonthlySalary('0');
+      setNewDefaultHouseId('');
       await loadAll();
     } catch (err) {
       setBanner({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to create user',
+        text: err instanceof Error ? err.message : 'Failed to save user',
       });
     } finally {
       setSubmitting(false);
@@ -664,24 +672,46 @@ export function SettingsPage() {
       {activeTab === 'supervisor-access' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <section className="rounded-lg border border-border bg-surface p-5">
-            <h2 className="font-display text-base font-bold text-foreground">
-              Create App User Login
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-base font-bold text-foreground">
+                {editingUser ? `Edit User: ${editingUser.username}` : 'Create App User Login'}
+              </h2>
+              {editingUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingUser(null);
+                    setNewUsername('');
+                    setNewFullName('');
+                    setNewPasscode('');
+                    setNewRole('manager');
+                    setNewDefaultHouseId('');
+                  }}
+                  className="text-xs font-medium text-muted hover:text-foreground"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
             <p className="mt-1 text-xs text-muted">
-              Create Business Owner or Manager / Supervisor login credentials.
+              {editingUser
+                ? 'Update name, role, or default house for fast mobile data entry.'
+                : 'Create Business Owner or Manager / Supervisor login credentials and assign a default house.'}
             </p>
-            <form onSubmit={handleCreateUser} className="mt-4 space-y-3.5">
-              <div>
-                <label className="block text-xs font-medium text-foreground">Username</label>
-                <input
-                  type="text"
-                  required
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
-                  placeholder="e.g., supervisor1"
-                  className="mt-1 min-h-[44px] w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
-                />
-              </div>
+            <form onSubmit={handleSaveUser} className="mt-4 space-y-3.5">
+              {!editingUser && (
+                <div>
+                  <label className="block text-xs font-medium text-foreground">Username</label>
+                  <input
+                    type="text"
+                    required
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(e.target.value)}
+                    placeholder="e.g., supervisor1"
+                    className="mt-1 min-h-[44px] w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-foreground">Full Name</label>
                 <input
@@ -694,18 +724,20 @@ export function SettingsPage() {
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-medium text-foreground">Passcode</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={4}
-                    value={newPasscode}
-                    onChange={(e) => setNewPasscode(e.target.value)}
-                    placeholder="Min 4 chars"
-                    className="mt-1 min-h-[44px] w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
-                  />
-                </div>
+                {!editingUser && (
+                  <div>
+                    <label className="block text-xs font-medium text-foreground">Passcode</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={4}
+                      value={newPasscode}
+                      onChange={(e) => setNewPasscode(e.target.value)}
+                      placeholder="Min 4 chars"
+                      className="mt-1 min-h-[44px] w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-medium text-foreground">Role</label>
                   <select
@@ -717,48 +749,25 @@ export function SettingsPage() {
                     <option value="owner">Business Owner</option>
                   </select>
                 </div>
-              </div>
-
-              <div className="rounded-md border border-border bg-background p-3.5">
-                <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={addToEmployeeRoster}
-                    onChange={(e) => setAddToEmployeeRoster(e.target.checked)}
-                    className="h-4 w-4 rounded border-border accent-primary"
-                  />
-                  <span>Also add to Employee Roster (for Attendance &amp; Salary)</span>
-                </label>
-
-                {addToEmployeeRoster && (
-                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-medium text-foreground">
-                        Designation
-                      </label>
-                      <input
-                        type="text"
-                        value={empDesignation}
-                        onChange={(e) => setEmpDesignation(e.target.value)}
-                        placeholder="Farm Supervisor"
-                        className="mt-1 min-h-[40px] w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-foreground"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-foreground">
-                        Monthly Salary (INR ₹)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={empMonthlySalary}
-                        onChange={(e) => setEmpMonthlySalary(e.target.value)}
-                        className="mt-1 min-h-[40px] w-full rounded-md border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground"
-                      />
-                    </div>
-                  </div>
-                )}
+                <div className={editingUser ? '' : 'sm:col-span-2'}>
+                  <label className="block text-xs font-medium text-foreground">
+                    Default House (for + Add)
+                  </label>
+                  <select
+                    value={newDefaultHouseId}
+                    onChange={(e) => setNewDefaultHouseId(e.target.value)}
+                    className="mt-1 min-h-[44px] w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="">None / First Active</option>
+                    {houses
+                      .filter((h) => h.isActive)
+                      .map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.houseName} ({h.houseCode})
+                        </option>
+                      ))}
+                  </select>
+                </div>
               </div>
 
               <button
@@ -766,7 +775,11 @@ export function SettingsPage() {
                 disabled={submitting}
                 className="min-h-[44px] rounded-md bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-60"
               >
-                {submitting ? 'Creating...' : 'Create User Account'}
+                {submitting
+                  ? 'Saving...'
+                  : editingUser
+                    ? 'Update User Account'
+                    : 'Create User Account'}
               </button>
             </form>
           </section>
@@ -784,13 +797,30 @@ export function SettingsPage() {
                       <span className="font-mono text-xs text-muted">({u.username})</span>
                     </p>
                     <p className="font-mono text-xs text-muted">
-                      Role: {u.role} ·{' '}
+                      Role: {u.role} · Default:{' '}
+                      <span className="text-foreground">
+                        {u.defaultHouseName || 'First Active'}
+                      </span>{' '}
+                      ·{' '}
                       <span className={u.isActive ? 'text-status-nominal' : 'text-status-alert'}>
                         {u.isActive ? 'Active' : 'Inactive'}
                       </span>
                     </p>
                   </div>
-                  <div className="flex gap-2 text-xs">
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingUser(u);
+                        setNewUsername(u.username);
+                        setNewFullName(u.fullName);
+                        setNewRole(u.role);
+                        setNewDefaultHouseId(u.defaultHouseId ? String(u.defaultHouseId) : '');
+                      }}
+                      className="rounded border border-border bg-background px-2.5 py-1 font-medium text-foreground"
+                    >
+                      Edit
+                    </button>
                     <button
                       type="button"
                       onClick={() => setResetTarget(u)}

@@ -19,6 +19,7 @@ import type {
   House,
   LoginResponse,
   MortalityRecord,
+  NotificationFeedItem,
   UserRole,
 } from '../types';
 import { frontendEnv } from '../utils/env';
@@ -344,10 +345,14 @@ export async function updateAttendance(
 export async function fetchEggProduction(params?: {
   houseId?: number;
   batchId?: number;
+  startDate?: string;
+  endDate?: string;
 }): Promise<EggProductionRecord[]> {
   const query = new URLSearchParams();
   if (params?.houseId) query.set('houseId', String(params.houseId));
   if (params?.batchId) query.set('batchId', String(params.batchId));
+  if (params?.startDate) query.set('startDate', params.startDate);
+  if (params?.endDate) query.set('endDate', params.endDate);
   const qs = query.toString();
   const data = await apiRequest<{ records: EggProductionRecord[] }>(
     `/egg-production${qs ? `?${qs}` : ''}`,
@@ -409,6 +414,8 @@ export async function fetchFeedConsumption(params?: {
   houseId?: number;
   batchId?: number;
   birdSex?: BirdSex;
+  startDate?: string;
+  endDate?: string;
 }): Promise<{
   records: FeedConsumptionRecord[];
   totals: { bags: string; kg: string };
@@ -417,6 +424,8 @@ export async function fetchFeedConsumption(params?: {
   if (params?.houseId) query.set('houseId', String(params.houseId));
   if (params?.batchId) query.set('batchId', String(params.batchId));
   if (params?.birdSex) query.set('birdSex', params.birdSex);
+  if (params?.startDate) query.set('startDate', params.startDate);
+  if (params?.endDate) query.set('endDate', params.endDate);
   const qs = query.toString();
   return apiRequest(`/feed-consumption${qs ? `?${qs}` : ''}`);
 }
@@ -462,6 +471,8 @@ export async function updateFeedConsumption(
 export async function fetchFeedStock(params?: {
   houseId?: number;
   birdSex?: BirdSex;
+  startDate?: string;
+  endDate?: string;
 }): Promise<{
   records: FeedStockEntry[];
   totals: { bags: string; kg: string };
@@ -469,6 +480,8 @@ export async function fetchFeedStock(params?: {
   const query = new URLSearchParams();
   if (params?.houseId) query.set('houseId', String(params.houseId));
   if (params?.birdSex) query.set('birdSex', params.birdSex);
+  if (params?.startDate) query.set('startDate', params.startDate);
+  if (params?.endDate) query.set('endDate', params.endDate);
   const qs = query.toString();
   return apiRequest(`/feed-stock${qs ? `?${qs}` : ''}`);
 }
@@ -526,10 +539,14 @@ export async function fetchFeedStockSummary(params?: {
 export async function fetchMortality(params?: {
   houseId?: number;
   batchId?: number;
+  startDate?: string;
+  endDate?: string;
 }): Promise<MortalityRecord[]> {
   const query = new URLSearchParams();
   if (params?.houseId) query.set('houseId', String(params.houseId));
   if (params?.batchId) query.set('batchId', String(params.batchId));
+  if (params?.startDate) query.set('startDate', params.startDate);
+  if (params?.endDate) query.set('endDate', params.endDate);
   const qs = query.toString();
   const data = await apiRequest<{ records: MortalityRecord[] }>(
     `/mortality${qs ? `?${qs}` : ''}`,
@@ -650,4 +667,17 @@ export async function fetchDashboard(params: {
   if (params.houseId) query.set('houseId', String(params.houseId));
   if (params.date) query.set('date', params.date);
   return apiRequest<DashboardData>(`/dashboard?${query.toString()}`);
+}
+
+// Notifications Feed
+export async function fetchNotifications(params?: {
+  limit?: number;
+}): Promise<NotificationFeedItem[]> {
+  const query = new URLSearchParams();
+  if (params?.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  const data = await apiRequest<{ notifications: NotificationFeedItem[] }>(
+    `/notifications${qs ? `?${qs}` : ''}`,
+  );
+  return data.notifications;
 }

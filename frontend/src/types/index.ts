@@ -349,3 +349,20 @@ export interface DashboardData {
   };
   batches: DashboardBatchMetric[];
 }
+
+export type NotificationType = 'daily_production' | 'feed_received' | 'he_dispatch';
+
+export interface NotificationFeedItem {
+  id: string;
+  type: NotificationType;
+  entityId: number;
+  eventDate: string;
+  houseId: number | null;
+  houseName: string | null;
+  batchCode: string | null;
+  title: string;
+  summary: string;
+  actorName: string;
+  createdAt: string;
+  metadata: Record<string, unknown>;
+}

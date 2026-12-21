@@ -2,14 +2,11 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
   BarChart3,
+  Bell,
   Building2,
-  CalendarCheck,
-  Egg,
-  IndianRupee,
   LayoutDashboard,
+  Plus,
   Settings,
-  Users,
-  Wheat,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -19,7 +16,7 @@ export interface NavItem {
   path: string;
   icon: LucideIcon;
   ownerOnly?: boolean;
-  mobilePrimary?: boolean;
+  isCenterCta?: boolean;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -29,54 +26,21 @@ export const NAV_ITEMS: NavItem[] = [
     shortLabel: 'Dashboard',
     path: '/',
     icon: LayoutDashboard,
-    mobilePrimary: true,
   },
   {
-    id: 'attendance',
-    label: 'Attendance',
-    shortLabel: 'Attendance',
-    path: '/attendance',
-    icon: CalendarCheck,
-    mobilePrimary: true,
+    id: 'add',
+    label: '+ Add Data',
+    shortLabel: '+ Add',
+    path: '/add',
+    icon: Plus,
+    isCenterCta: true,
   },
   {
-    id: 'egg-production',
-    label: 'Egg Production',
-    shortLabel: 'Eggs',
-    path: '/egg-production',
-    icon: Egg,
-    mobilePrimary: true,
-  },
-  {
-    id: 'feed-mortality',
-    label: 'Feed & Mortality',
-    shortLabel: 'Feed/Mort.',
-    path: '/feed-mortality',
-    icon: Wheat,
-    mobilePrimary: true,
-  },
-  {
-    id: 'houses',
-    label: 'Houses & Batches',
-    shortLabel: 'Houses',
-    path: '/farms',
-    icon: Building2,
-  },
-  {
-    id: 'employees',
-    label: 'Employees',
-    shortLabel: 'Employees',
-    path: '/employees',
-    icon: Users,
-    ownerOnly: true,
-  },
-  {
-    id: 'finance',
-    label: 'Finance',
-    shortLabel: 'Finance',
-    path: '/finance',
-    icon: IndianRupee,
-    ownerOnly: true,
+    id: 'notifications',
+    label: 'Notifications',
+    shortLabel: 'Alerts',
+    path: '/notifications',
+    icon: Bell,
   },
   {
     id: 'reports',
@@ -84,6 +48,15 @@ export const NAV_ITEMS: NavItem[] = [
     shortLabel: 'Reports',
     path: '/reports',
     icon: BarChart3,
+    ownerOnly: true,
+  },
+  {
+    id: 'houses',
+    label: 'Houses & Batches',
+    shortLabel: 'Houses',
+    path: '/houses',
+    icon: Building2,
+    ownerOnly: true,
   },
   {
     id: 'audit-logs',
