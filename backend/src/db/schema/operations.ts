@@ -22,6 +22,7 @@ export const attendanceStatusEnum = pgEnum('attendance_status', [
   'leave',
 ]);
 export const feedUnitEnum = pgEnum('feed_unit', ['bags', 'kg']);
+export const birdSexEnum = pgEnum('bird_sex', ['female', 'male']);
 
 export const employees = pgTable('employees', {
   id: serial('id').primaryKey(),
@@ -32,6 +33,7 @@ export const employees = pgTable('employees', {
   assignedHouseId: integer('assigned_house_id').references(() => houses.id, {
     onDelete: 'set null',
   }),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
   joiningDate: date('joining_date').notNull(),
   monthlySalary: numeric('monthly_salary', { precision: 12, scale: 2 }).notNull(),
   status: employeeStatusEnum('status').notNull().default('active'),
@@ -101,6 +103,29 @@ export const feedConsumptionRecords = pgTable('feed_consumption_records', {
     .notNull()
     .references(() => flockBatches.id, { onDelete: 'restrict' }),
   feedDate: date('feed_date').notNull(),
+  birdSex: birdSexEnum('bird_sex').notNull().default('female'),
+  feedType: varchar('feed_type', { length: 80 }).notNull(),
+  quantity: numeric('quantity', { precision: 10, scale: 2 }).notNull(),
+  unit: feedUnitEnum('unit').notNull(),
+  notes: text('notes'),
+  createdBy: integer('created_by')
+    .notNull()
+    .references(() => users.id, { onDelete: 'restrict' }),
+  updatedBy: integer('updated_by')
+    .notNull()
+    .references(() => users.id, { onDelete: 'restrict' }),
+  version: integer('version').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const feedStockEntries = pgTable('feed_stock_entries', {
+  id: serial('id').primaryKey(),
+  entryDate: date('entry_date').notNull(),
+  houseId: integer('house_id')
+    .notNull()
+    .references(() => houses.id, { onDelete: 'restrict' }),
+  birdSex: birdSexEnum('bird_sex').notNull(),
   feedType: varchar('feed_type', { length: 80 }).notNull(),
   quantity: numeric('quantity', { precision: 10, scale: 2 }).notNull(),
   unit: feedUnitEnum('unit').notNull(),

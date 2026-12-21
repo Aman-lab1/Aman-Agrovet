@@ -7,6 +7,7 @@ import dashboardRoutes from './dashboard.routes.js';
 import eggProductionRoutes from './eggProduction.routes.js';
 import employeesRoutes from './employees.routes.js';
 import feedConsumptionRoutes from './feedConsumption.routes.js';
+import feedStockRoutes from './feedStock.routes.js';
 import healthRoutes from './health.routes.js';
 import housesRoutes from './houses.routes.js';
 import mortalityRoutes from './mortality.routes.js';
@@ -24,6 +25,7 @@ router.use('/audit-logs', auditLogsRoutes);
 router.use('/attendance', attendanceRoutes);
 router.use('/egg-production', eggProductionRoutes);
 router.use('/feed-consumption', feedConsumptionRoutes);
+router.use('/feed-stock', feedStockRoutes);
 router.use('/mortality', mortalityRoutes);
 router.use('/dashboard', dashboardRoutes);
 

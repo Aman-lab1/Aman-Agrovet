@@ -209,3 +209,61 @@ export async function deactivateHouse(
     next(err);
   }
 }
+
+export async function reactivateHouse(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const actor = req.user!;
+    const id = Number(req.params.id);
+    const version = Number(req.body?.version);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() || null : null;
+
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new HttpError(400, 'Invalid house ID.');
+    }
+    if (!Number.isInteger(version) || version < 1) {
+      throw new HttpError(400, 'Valid record version is required.');
+    }
+
+    const updated = await db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(houses).where(eq(houses.id, id)).limit(1);
+      if (!existing) {
+        throw new HttpError(404, 'House not found.');
+      }
+
+      const [row] = await tx
+        .update(houses)
+        .set({
+          isActive: true,
+          version: existing.version + 1,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(houses.id, id), eq(houses.version, version)))
+        .returning();
+
+      if (!row) {
+        throw new HttpError(409, 'House was modified concurrently. Please refresh.');
+      }
+
+      await writeAuditLog(tx, {
+        actor,
+        action: 'UPDATE',
+        entityType: 'house',
+        entityId: row.id,
+        summaryText: `${actor.fullName} reactivated house ${row.houseName} (${row.houseCode})`,
+        previousValues: { isActive: existing.isActive },
+        updatedValues: { isActive: row.isActive },
+        reason,
+      });
+
+      return row;
+    });
+
+    res.status(200).json({ house: updated });
+  } catch (err) {
+    next(err);
+  }
+}

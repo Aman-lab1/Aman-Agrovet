@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
+import { PasscodeResetModal } from '../../components/common/PasscodeResetModal';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   closeBatch,
@@ -10,6 +12,7 @@ import {
   fetchBatches,
   fetchHouses,
   fetchUsers,
+  reactivateHouse,
   updateHouse,
   updateUser,
 } from '../../services/apiClient';
@@ -17,6 +20,12 @@ import type { AppUser, FlockBatch, House, UserRole } from '../../types';
 import { formatNumber, getTodayIsoDate } from '../../utils/flockMath';
 
 type SetupTab = 'houses' | 'new-batch' | 'supervisor-access';
+
+type PendingConfirm =
+  | { kind: 'deactivate-house'; house: House }
+  | { kind: 'reactivate-house'; house: House }
+  | { kind: 'close-batch'; batch: FlockBatch }
+  | { kind: 'toggle-user'; targetUser: AppUser };
 
 export function SettingsPage() {
   const { isOwner, user: currentUser } = useAuth();
@@ -26,6 +35,12 @@ export function SettingsPage() {
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Modals
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [resetTarget, setResetTarget] = useState<AppUser | null>(null);
+  const [resetBusy, setResetBusy] = useState(false);
 
   // House form state
   const [editingHouse, setEditingHouse] = useState<House | null>(null);
@@ -48,6 +63,9 @@ export function SettingsPage() {
   const [newFullName, setNewFullName] = useState('');
   const [newPasscode, setNewPasscode] = useState('');
   const [newRole, setNewRole] = useState<UserRole>('manager');
+  const [addToEmployeeRoster, setAddToEmployeeRoster] = useState(false);
+  const [empDesignation, setEmpDesignation] = useState('Farm Supervisor');
+  const [empMonthlySalary, setEmpMonthlySalary] = useState('0');
 
   const [submitting, setSubmitting] = useState(false);
 
@@ -123,21 +141,6 @@ export function SettingsPage() {
     }
   }
 
-  async function handleDeactivateHouse(house: House) {
-    if (!window.confirm(`Deactivate ${house.houseName}?`)) return;
-    setBanner(null);
-    try {
-      await deactivateHouse(house.id, { version: house.version });
-      setBanner({ type: 'success', text: `Deactivated ${house.houseName}.` });
-      await loadAll();
-    } catch (err) {
-      setBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to deactivate house',
-      });
-    }
-  }
-
   async function handleBatchSubmit(e: FormEvent) {
     e.preventDefault();
     setBanner(null);
@@ -169,25 +172,6 @@ export function SettingsPage() {
     }
   }
 
-  async function handleCloseBatch(batch: FlockBatch) {
-    if (!window.confirm(`Close batch ${batch.batchCode}?`)) return;
-    setBanner(null);
-    try {
-      await closeBatch(batch.id, {
-        version: batch.version,
-        closedDate: getTodayIsoDate(),
-        reason: 'Closed by Business Owner',
-      });
-      setBanner({ type: 'success', text: `Closed batch ${batch.batchCode}.` });
-      await loadAll();
-    } catch (err) {
-      setBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to close batch',
-      });
-    }
-  }
-
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
     setBanner(null);
@@ -198,12 +182,23 @@ export function SettingsPage() {
         fullName: newFullName,
         passcode: newPasscode,
         role: newRole,
+        addToEmployeeRoster,
+        designation: addToEmployeeRoster ? empDesignation : undefined,
+        monthlySalary: addToEmployeeRoster ? Number(empMonthlySalary || '0') : undefined,
       });
-      setBanner({ type: 'success', text: `Created user login "${newUsername}".` });
+      setBanner({
+        type: 'success',
+        text: addToEmployeeRoster
+          ? `Created user login "${newUsername}" and added to Employee Roster.`
+          : `Created user login "${newUsername}".`,
+      });
       setNewUsername('');
       setNewFullName('');
       setNewPasscode('');
       setNewRole('manager');
+      setAddToEmployeeRoster(false);
+      setEmpDesignation('Farm Supervisor');
+      setEmpMonthlySalary('0');
       await loadAll();
     } catch (err) {
       setBanner({
@@ -215,43 +210,118 @@ export function SettingsPage() {
     }
   }
 
-  async function handleResetPasscode(targetUser: AppUser) {
-    const passcode = window.prompt(`Enter new passcode (min 4 chars) for ${targetUser.username}:`);
-    if (!passcode) return;
+  async function handleConfirmAction(reason: string) {
+    if (!pendingConfirm) return;
+    setConfirmBusy(true);
+    setBanner(null);
+
+    try {
+      if (pendingConfirm.kind === 'deactivate-house') {
+        await deactivateHouse(pendingConfirm.house.id, {
+          version: pendingConfirm.house.version,
+          reason: reason || undefined,
+        });
+        setBanner({ type: 'success', text: `Deactivated ${pendingConfirm.house.houseName}.` });
+      } else if (pendingConfirm.kind === 'reactivate-house') {
+        await reactivateHouse(pendingConfirm.house.id, {
+          version: pendingConfirm.house.version,
+          reason: reason || undefined,
+        });
+        setBanner({ type: 'success', text: `Reactivated ${pendingConfirm.house.houseName}.` });
+      } else if (pendingConfirm.kind === 'close-batch') {
+        await closeBatch(pendingConfirm.batch.id, {
+          version: pendingConfirm.batch.version,
+          closedDate: getTodayIsoDate(),
+          reason: reason || 'Closed by Business Owner',
+        });
+        setBanner({ type: 'success', text: `Closed batch ${pendingConfirm.batch.batchCode}.` });
+      } else if (pendingConfirm.kind === 'toggle-user') {
+        const u = pendingConfirm.targetUser;
+        await updateUser(u.id, {
+          isActive: !u.isActive,
+          reason: reason || (u.isActive ? 'Deactivated by Owner' : 'Reactivated by Owner'),
+        });
+        setBanner({
+          type: 'success',
+          text: `${u.isActive ? 'Deactivated' : 'Reactivated'} ${u.username}.`,
+        });
+      }
+      setPendingConfirm(null);
+      await loadAll();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Action failed',
+      });
+    } finally {
+      setConfirmBusy(false);
+    }
+  }
+
+  async function handleResetPasscodeConfirm(newPasscodeValue: string) {
+    if (!resetTarget) return;
+    setResetBusy(true);
     setBanner(null);
     try {
-      await updateUser(targetUser.id, {
-        passcode,
+      await updateUser(resetTarget.id, {
+        passcode: newPasscodeValue,
         reason: 'Passcode reset by Business Owner',
       });
-      setBanner({ type: 'success', text: `Reset passcode for ${targetUser.username}.` });
+      setBanner({ type: 'success', text: `Reset passcode for ${resetTarget.username}.` });
+      setResetTarget(null);
     } catch (err) {
       setBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'Failed to reset passcode',
       });
+    } finally {
+      setResetBusy(false);
     }
   }
 
-  async function handleToggleUserActive(targetUser: AppUser) {
-    setBanner(null);
-    try {
-      await updateUser(targetUser.id, {
-        isActive: !targetUser.isActive,
-        reason: targetUser.isActive ? 'Deactivated by Owner' : 'Reactivated by Owner',
-      });
-      setBanner({
-        type: 'success',
-        text: `${targetUser.isActive ? 'Deactivated' : 'Reactivated'} ${targetUser.username}.`,
-      });
-      await loadAll();
-    } catch (err) {
-      setBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to update user status',
-      });
+  const confirmModalMeta = (() => {
+    if (!pendingConfirm) {
+      return {
+        title: '',
+        description: '',
+        confirmLabel: 'Confirm',
+        variant: 'primary' as const,
+      };
     }
-  }
+    if (pendingConfirm.kind === 'deactivate-house') {
+      return {
+        title: 'Deactivate House',
+        description: `Deactivate ${pendingConfirm.house.houseName} (${pendingConfirm.house.houseCode})? Historical records will remain intact.`,
+        confirmLabel: 'Deactivate House',
+        variant: 'danger' as const,
+      };
+    }
+    if (pendingConfirm.kind === 'reactivate-house') {
+      return {
+        title: 'Reactivate House',
+        description: `Reactivate ${pendingConfirm.house.houseName} (${pendingConfirm.house.houseCode}) so it appears in active house operations?`,
+        confirmLabel: 'Reactivate House',
+        variant: 'primary' as const,
+      };
+    }
+    if (pendingConfirm.kind === 'close-batch') {
+      return {
+        title: 'Close Breeder Batch',
+        description: `Close batch ${pendingConfirm.batch.batchCode} (${pendingConfirm.batch.houseName})?`,
+        confirmLabel: 'Close Batch',
+        variant: 'danger' as const,
+      };
+    }
+    const u = pendingConfirm.targetUser;
+    return {
+      title: u.isActive ? 'Deactivate App User' : 'Activate App User',
+      description: u.isActive
+        ? `Deactivate login "${u.username}" (${u.fullName})? They will immediately lose sign-in access.`
+        : `Activate login "${u.username}" (${u.fullName})?`,
+      confirmLabel: u.isActive ? 'Deactivate User' : 'Activate User',
+      variant: u.isActive ? ('danger' as const) : ('primary' as const),
+    };
+  })();
 
   return (
     <div className="space-y-6">
@@ -416,13 +486,21 @@ export function SettingsPage() {
                       >
                         Edit
                       </button>
-                      {item.isActive && (
+                      {item.isActive ? (
                         <button
                           type="button"
-                          onClick={() => void handleDeactivateHouse(item)}
+                          onClick={() => setPendingConfirm({ kind: 'deactivate-house', house: item })}
                           className="rounded border border-status-alert/30 bg-background px-2.5 py-1 font-medium text-status-alert"
                         >
                           Deactivate
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setPendingConfirm({ kind: 'reactivate-house', house: item })}
+                          className="rounded border border-status-nominal/40 bg-background px-2.5 py-1 font-medium text-status-nominal"
+                        >
+                          Reactivate
                         </button>
                       )}
                     </div>
@@ -567,7 +645,7 @@ export function SettingsPage() {
                         {b.status === 'active' && (
                           <button
                             type="button"
-                            onClick={() => void handleCloseBatch(b)}
+                            onClick={() => setPendingConfirm({ kind: 'close-batch', batch: b })}
                             className="rounded border border-status-alert/30 bg-background px-2.5 py-1 font-medium text-status-alert"
                           >
                             Close Batch
@@ -640,6 +718,49 @@ export function SettingsPage() {
                   </select>
                 </div>
               </div>
+
+              <div className="rounded-md border border-border bg-background p-3.5">
+                <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={addToEmployeeRoster}
+                    onChange={(e) => setAddToEmployeeRoster(e.target.checked)}
+                    className="h-4 w-4 rounded border-border accent-primary"
+                  />
+                  <span>Also add to Employee Roster (for Attendance &amp; Salary)</span>
+                </label>
+
+                {addToEmployeeRoster && (
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-medium text-foreground">
+                        Designation
+                      </label>
+                      <input
+                        type="text"
+                        value={empDesignation}
+                        onChange={(e) => setEmpDesignation(e.target.value)}
+                        placeholder="Farm Supervisor"
+                        className="mt-1 min-h-[40px] w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-foreground"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-foreground">
+                        Monthly Salary (INR ₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={empMonthlySalary}
+                        onChange={(e) => setEmpMonthlySalary(e.target.value)}
+                        className="mt-1 min-h-[40px] w-full rounded-md border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="submit"
                 disabled={submitting}
@@ -672,7 +793,7 @@ export function SettingsPage() {
                   <div className="flex gap-2 text-xs">
                     <button
                       type="button"
-                      onClick={() => void handleResetPasscode(u)}
+                      onClick={() => setResetTarget(u)}
                       className="rounded border border-border bg-background px-2.5 py-1 font-medium text-foreground"
                     >
                       Reset Passcode
@@ -680,7 +801,7 @@ export function SettingsPage() {
                     {u.id !== currentUser?.id && (
                       <button
                         type="button"
-                        onClick={() => void handleToggleUserActive(u)}
+                        onClick={() => setPendingConfirm({ kind: 'toggle-user', targetUser: u })}
                         className="rounded border border-border bg-background px-2.5 py-1 font-medium text-foreground"
                       >
                         {u.isActive ? 'Deactivate' : 'Activate'}
@@ -693,6 +814,29 @@ export function SettingsPage() {
           </section>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(pendingConfirm)}
+        title={confirmModalMeta.title}
+        description={confirmModalMeta.description}
+        confirmLabel={confirmModalMeta.confirmLabel}
+        variant={confirmModalMeta.variant}
+        showReasonInput
+        reasonLabel="Reason"
+        reasonPlaceholder="Optional audit note"
+        busy={confirmBusy}
+        onConfirm={handleConfirmAction}
+        onCancel={() => setPendingConfirm(null)}
+      />
+
+      <PasscodeResetModal
+        open={Boolean(resetTarget)}
+        username={resetTarget?.username ?? ''}
+        fullName={resetTarget?.fullName ?? ''}
+        busy={resetBusy}
+        onConfirm={handleResetPasscodeConfirm}
+        onCancel={() => setResetTarget(null)}
+      />
     </div>
   );
 }

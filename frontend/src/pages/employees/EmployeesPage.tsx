@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -20,8 +21,10 @@ export function EmployeesPage() {
   const [search, setSearch] = useState('');
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Form state (Add or Edit)
   const [editing, setEditing] = useState<Employee | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<Employee | null>(null);
+  const [modalBusy, setModalBusy] = useState(false);
+
   const [employeeCode, setEmployeeCode] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -129,23 +132,25 @@ export function EmployeesPage() {
     }
   }
 
-  async function handleDeactivate(emp: Employee) {
-    if (!window.confirm(`Deactivate employee ${emp.fullName} (${emp.employeeCode})? Historical records will be preserved.`)) {
-      return;
-    }
+  async function handleConfirmDeactivate(deactivateReason: string) {
+    if (!deactivateTarget) return;
+    setModalBusy(true);
     setBanner(null);
     try {
-      await deactivateEmployee(emp.id, {
-        version: emp.version,
-        reason: 'Deactivated by Business Owner',
+      await deactivateEmployee(deactivateTarget.id, {
+        version: deactivateTarget.version,
+        reason: deactivateReason || 'Deactivated by Business Owner',
       });
-      setBanner({ type: 'success', text: `Deactivated employee ${emp.fullName}.` });
+      setBanner({ type: 'success', text: `Deactivated employee ${deactivateTarget.fullName}.` });
+      setDeactivateTarget(null);
       await loadData();
     } catch (err) {
       setBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'Failed to deactivate employee',
       });
+    } finally {
+      setModalBusy(false);
     }
   }
 
@@ -186,7 +191,6 @@ export function EmployeesPage() {
         </div>
       )}
 
-      {/* Add / Edit Employee Form */}
       <section className="rounded-lg border border-border bg-surface p-5">
         <div className="flex items-center justify-between border-b border-border pb-3">
           <h2 className="font-display text-base font-bold text-foreground">
@@ -308,7 +312,6 @@ export function EmployeesPage() {
         </form>
       </section>
 
-      {/* Filters & Table */}
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-4">
         <select
           aria-label="Filter by status"
@@ -394,15 +397,15 @@ export function EmployeesPage() {
                           <button
                             type="button"
                             onClick={() => startEdit(emp)}
-                            className="rounded border border-border bg-background px-2.5 py-1 font-medium text-foreground hover:border-primary/40"
+                            className="rounded border border-border bg-background px-2.5 py-1 font-medium text-foreground"
                           >
                             Edit
                           </button>
                           {emp.status === 'active' && (
                             <button
                               type="button"
-                              onClick={() => void handleDeactivate(emp)}
-                              className="rounded border border-status-alert/30 bg-background px-2.5 py-1 font-medium text-status-alert hover:bg-status-alert/5"
+                              onClick={() => setDeactivateTarget(emp)}
+                              className="rounded border border-status-alert/30 bg-background px-2.5 py-1 font-medium text-status-alert"
                             >
                               Deactivate
                             </button>
@@ -417,6 +420,24 @@ export function EmployeesPage() {
           </table>
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(deactivateTarget)}
+        title="Deactivate Employee"
+        description={
+          deactivateTarget
+            ? `Deactivate ${deactivateTarget.fullName} (${deactivateTarget.employeeCode})? Historical attendance and salary records will be preserved.`
+            : ''
+        }
+        confirmLabel="Deactivate Employee"
+        variant="danger"
+        showReasonInput
+        reasonLabel="Reason"
+        reasonPlaceholder="e.g., Left employment"
+        busy={modalBusy}
+        onConfirm={handleConfirmDeactivate}
+        onCancel={() => setDeactivateTarget(null)}
+      />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
 import {
   createAttendance,
   fetchAttendanceRoster,
@@ -23,6 +24,11 @@ export function AttendancePage() {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<number | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [pendingEdit, setPendingEdit] = useState<{
+    item: AttendanceRosterItem;
+    newStatus: AttendanceStatus;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -54,32 +60,7 @@ export function AttendancePage() {
 
     if (existing) {
       if (existing.status === newStatus) return;
-      const reason = window.prompt(
-        `Correction reason for changing ${item.fullName}'s attendance (${attendanceDate}):`,
-      );
-      if (!reason || !reason.trim()) return;
-
-      setSavingId(item.id);
-      try {
-        await updateAttendance(existing.id, {
-          status: newStatus,
-          houseId: item.assignedHouseId,
-          version: existing.version,
-          reason: reason.trim(),
-        });
-        setBanner({
-          type: 'success',
-          text: `Updated ${item.fullName} to ${STATUS_OPTIONS.find((o) => o.value === newStatus)?.label}.`,
-        });
-        await loadData();
-      } catch (err) {
-        setBanner({
-          type: 'error',
-          text: err instanceof Error ? err.message : 'Failed to update attendance',
-        });
-      } finally {
-        setSavingId(null);
-      }
+      setPendingEdit({ item, newStatus });
       return;
     }
 
@@ -100,6 +81,35 @@ export function AttendancePage() {
       setBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'Failed to mark attendance',
+      });
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function handleConfirmEdit(reason: string) {
+    if (!pendingEdit || !pendingEdit.item.attendance) return;
+    const { item, newStatus } = pendingEdit;
+    const existing = item.attendance!;
+
+    setSavingId(item.id);
+    try {
+      await updateAttendance(existing.id, {
+        status: newStatus,
+        houseId: item.assignedHouseId,
+        version: existing.version,
+        reason,
+      });
+      setBanner({
+        type: 'success',
+        text: `Updated ${item.fullName} to ${STATUS_OPTIONS.find((o) => o.value === newStatus)?.label}.`,
+      });
+      setPendingEdit(null);
+      await loadData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update attendance',
       });
     } finally {
       setSavingId(null);
@@ -250,6 +260,24 @@ export function AttendancePage() {
           )}
         </div>
       </section>
+
+      <ConfirmModal
+        open={Boolean(pendingEdit)}
+        title="Update Attendance Record"
+        description={
+          pendingEdit
+            ? `Change ${pendingEdit.item.fullName}'s attendance (${attendanceDate}) to ${STATUS_OPTIONS.find((o) => o.value === pendingEdit.newStatus)?.label}?`
+            : ''
+        }
+        confirmLabel="Save Correction"
+        showReasonInput
+        reasonRequired
+        reasonLabel="Correction Reason"
+        reasonPlaceholder="e.g., Marked absent by mistake"
+        busy={savingId !== null}
+        onConfirm={handleConfirmEdit}
+        onCancel={() => setPendingEdit(null)}
+      />
     </div>
   );
 }

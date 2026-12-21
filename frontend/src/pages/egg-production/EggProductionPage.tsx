@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
 import {
   createEggProduction,
   fetchBatches,
@@ -17,6 +18,9 @@ export function EggProductionPage() {
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [editing, setEditing] = useState<EggProductionRecord | null>(null);
+  const [voidTarget, setVoidTarget] = useState<EggProductionRecord | null>(null);
+  const [voidBusy, setVoidBusy] = useState(false);
+
   const [collectionDate, setCollectionDate] = useState<string>(getTodayIsoDate);
   const [selectedBatchId, setSelectedBatchId] = useState<string>('');
   const [hatchingInput, setHatchingInput] = useState<string>('0');
@@ -107,25 +111,25 @@ export function EggProductionPage() {
     }
   }
 
-  async function handleVoid(record: EggProductionRecord) {
-    const voidReason = window.prompt(
-      `Enter reason for voiding Egg Log (${record.collectionDate} · ${record.houseName}):`,
-    );
-    if (!voidReason || !voidReason.trim()) return;
-
+  async function handleConfirmVoid(voidReason: string) {
+    if (!voidTarget) return;
+    setVoidBusy(true);
     setBanner(null);
     try {
-      await voidEggProduction(record.id, {
-        version: record.version,
-        reason: voidReason.trim(),
+      await voidEggProduction(voidTarget.id, {
+        version: voidTarget.version,
+        reason: voidReason,
       });
-      setBanner({ type: 'success', text: `Voided egg log (${record.collectionDate}).` });
+      setBanner({ type: 'success', text: `Voided egg log (${voidTarget.collectionDate}).` });
+      setVoidTarget(null);
       await loadData();
     } catch (err) {
       setBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'Failed to void egg log',
       });
+    } finally {
+      setVoidBusy(false);
     }
   }
 
@@ -405,7 +409,7 @@ export function EggProductionPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleVoid(rec)}
+                            onClick={() => setVoidTarget(rec)}
                             className="rounded border border-status-alert/30 bg-background px-2.5 py-1 font-medium text-status-alert"
                           >
                             Void
@@ -420,6 +424,25 @@ export function EggProductionPage() {
           </table>
         </div>
       </section>
+
+      <ConfirmModal
+        open={Boolean(voidTarget)}
+        title="Void Egg Production Log"
+        description={
+          voidTarget
+            ? `Void Egg Log (${voidTarget.collectionDate} · ${voidTarget.houseName})? The entry will be excluded from totals while preserving its audit snapshot.`
+            : ''
+        }
+        confirmLabel="Void Egg Log"
+        variant="danger"
+        showReasonInput
+        reasonRequired
+        reasonLabel="Void Reason"
+        reasonPlaceholder="e.g., Duplicate entry for same date"
+        busy={voidBusy}
+        onConfirm={handleConfirmVoid}
+        onCancel={() => setVoidTarget(null)}
+      />
     </div>
   );
 }

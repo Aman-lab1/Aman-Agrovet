@@ -13,6 +13,10 @@ function normalizeQuantity(value: unknown): string {
   return num.toFixed(2);
 }
 
+function parseBirdSex(value: unknown): 'female' | 'male' | null {
+  return value === 'female' ? 'female' : value === 'male' ? 'male' : null;
+}
+
 export async function listFeedConsumption(
   req: Request,
   res: Response,
@@ -21,6 +25,7 @@ export async function listFeedConsumption(
   try {
     const houseId = req.query.houseId ? Number(req.query.houseId) : null;
     const batchId = req.query.batchId ? Number(req.query.batchId) : null;
+    const birdSex = parseBirdSex(req.query.birdSex);
     const startDate =
       typeof req.query.startDate === 'string' && req.query.startDate.trim()
         ? req.query.startDate.trim()
@@ -37,6 +42,9 @@ export async function listFeedConsumption(
     if (batchId && Number.isInteger(batchId) && batchId > 0) {
       conditions.push(eq(feedConsumptionRecords.batchId, batchId));
     }
+    if (birdSex) {
+      conditions.push(eq(feedConsumptionRecords.birdSex, birdSex));
+    }
     if (startDate) {
       conditions.push(gte(feedConsumptionRecords.feedDate, startDate));
     }
@@ -52,6 +60,7 @@ export async function listFeedConsumption(
         batchId: feedConsumptionRecords.batchId,
         batchCode: flockBatches.batchCode,
         feedDate: feedConsumptionRecords.feedDate,
+        birdSex: feedConsumptionRecords.birdSex,
         feedType: feedConsumptionRecords.feedType,
         quantity: feedConsumptionRecords.quantity,
         unit: feedConsumptionRecords.unit,
@@ -99,6 +108,7 @@ export async function createFeedConsumption(
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
     const feedDate = typeof req.body?.feedDate === 'string' ? req.body.feedDate.trim() : '';
+    const birdSex = parseBirdSex(req.body?.birdSex) ?? 'female';
     const feedType = typeof req.body?.feedType === 'string' ? req.body.feedType.trim() : '';
     const unit = req.body?.unit === 'bags' ? 'bags' : req.body?.unit === 'kg' ? 'kg' : null;
     const quantity = normalizeQuantity(req.body?.quantity);
@@ -134,6 +144,7 @@ export async function createFeedConsumption(
           houseId: batch.houseId,
           batchId: batch.id,
           feedDate,
+          birdSex,
           feedType,
           quantity,
           unit,
@@ -144,16 +155,18 @@ export async function createFeedConsumption(
         })
         .returning();
 
+      const sexLabel = birdSex === 'female' ? 'Female' : 'Male';
       await writeAuditLog(tx, {
         actor,
         action: 'CREATE',
         entityType: 'feed_consumption',
         entityId: row.id,
-        summaryText: `${actor.fullName} logged Feed (${feedDate}) for ${batch.houseName} · ${batch.batchCode}: ${quantity} ${unit} (${feedType})`,
+        summaryText: `${actor.fullName} logged Feed Used (${feedDate}) for ${batch.houseName} · ${batch.batchCode} (${sexLabel}): ${quantity} ${unit} (${feedType})`,
         previousValues: null,
         updatedValues: {
           house: batch.houseName,
           batch: batch.batchCode,
+          birdSex: sexLabel,
           date: feedDate,
           feedType,
           quantity: `${quantity} ${unit}`,
@@ -178,6 +191,7 @@ export async function updateFeedConsumption(
     const actor = req.user!;
     const id = Number(req.params.id);
     const version = Number(req.body?.version);
+    const birdSex = parseBirdSex(req.body?.birdSex);
     const feedType = typeof req.body?.feedType === 'string' ? req.body.feedType.trim() : '';
     const unit = req.body?.unit === 'bags' ? 'bags' : req.body?.unit === 'kg' ? 'kg' : null;
     const quantity = normalizeQuantity(req.body?.quantity);
@@ -215,9 +229,12 @@ export async function updateFeedConsumption(
         .where(eq(flockBatches.id, existing.batchId))
         .limit(1);
 
+      const nextBirdSex = birdSex ?? existing.birdSex;
+
       const [row] = await tx
         .update(feedConsumptionRecords)
         .set({
+          birdSex: nextBirdSex,
           feedType,
           quantity,
           unit,
@@ -242,10 +259,12 @@ export async function updateFeedConsumption(
         entityId: row.id,
         summaryText: `${actor.fullName} updated Feed Log (${existing.feedDate}) for ${batch?.houseName ?? 'House'} · ${batch?.batchCode ?? 'Batch'}`,
         previousValues: {
+          birdSex: existing.birdSex === 'female' ? 'Female' : 'Male',
           feedType: existing.feedType,
           quantity: `${existing.quantity} ${existing.unit}`,
         },
         updatedValues: {
+          birdSex: row.birdSex === 'female' ? 'Female' : 'Male',
           feedType: row.feedType,
           quantity: `${row.quantity} ${row.unit}`,
         },

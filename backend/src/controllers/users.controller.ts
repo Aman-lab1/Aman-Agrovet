@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
-import { users } from '../db/schema/index.js';
+import { employees, users } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
 import { hashPasscode } from '../utils/passcode.js';
@@ -35,12 +35,25 @@ export async function createUser(req: Request, res: Response, next: NextFunction
     const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
     const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
     const role = req.body?.role === 'owner' ? 'owner' : req.body?.role === 'manager' ? 'manager' : null;
+    const addToEmployeeRoster = Boolean(req.body?.addToEmployeeRoster);
+    const designation =
+      typeof req.body?.designation === 'string' && req.body.designation.trim()
+        ? req.body.designation.trim()
+        : 'Farm Supervisor';
+    const rawSalary = req.body?.monthlySalary;
+    const parsedSalary =
+      rawSalary === undefined || rawSalary === null || rawSalary === ''
+        ? 0
+        : Number(rawSalary);
 
     if (!username || !fullName || !passcode || !role) {
       throw new HttpError(400, 'Username, full name, passcode, and valid role are required.');
     }
     if (passcode.length < 4) {
       throw new HttpError(400, 'Passcode must be at least 4 characters.');
+    }
+    if (addToEmployeeRoster && (!Number.isFinite(parsedSalary) || parsedSalary < 0)) {
+      throw new HttpError(400, 'Monthly salary must be a valid non-negative number.');
     }
 
     const passcodeHash = hashPasscode(passcode);
@@ -80,10 +93,51 @@ export async function createUser(req: Request, res: Response, next: NextFunction
         },
       });
 
-      return row;
+      let linkedEmployee = null;
+      if (addToEmployeeRoster) {
+        const employeeCode = `EMP-U${row.id}`;
+        const monthlySalary = parsedSalary.toFixed(2);
+        const joiningDate = new Date().toISOString().slice(0, 10);
+
+        const [empRow] = await tx
+          .insert(employees)
+          .values({
+            employeeCode,
+            fullName: row.fullName,
+            phone: null,
+            designation,
+            assignedHouseId: null,
+            userId: row.id,
+            joiningDate,
+            monthlySalary,
+            status: 'active',
+            version: 1,
+          })
+          .returning();
+
+        await writeAuditLog(tx, {
+          actor,
+          action: 'CREATE',
+          entityType: 'employee',
+          entityId: empRow.id,
+          summaryText: `${actor.fullName} auto-added ${empRow.fullName} (${empRow.employeeCode}) to Employee Roster`,
+          previousValues: null,
+          updatedValues: {
+            employeeCode: empRow.employeeCode,
+            fullName: empRow.fullName,
+            designation: empRow.designation,
+            monthlySalary: empRow.monthlySalary,
+            userId: row.id,
+          },
+        });
+
+        linkedEmployee = empRow;
+      }
+
+      return { user: row, employee: linkedEmployee };
     });
 
-    res.status(201).json({ user: created });
+    res.status(201).json(created);
   } catch (err) {
     next(err);
   }

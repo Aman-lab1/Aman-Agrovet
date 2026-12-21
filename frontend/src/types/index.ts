@@ -131,6 +131,8 @@ export interface EggProductionRecord {
   updatedAt: string;
 }
 
+export type BirdSex = 'female' | 'male';
+
 export interface FeedConsumptionRecord {
   id: number;
   houseId: number;
@@ -138,6 +140,7 @@ export interface FeedConsumptionRecord {
   batchId: number;
   batchCode: string;
   feedDate: string;
+  birdSex: BirdSex;
   feedType: string;
   quantity: string;
   unit: 'bags' | 'kg';
@@ -145,6 +148,34 @@ export interface FeedConsumptionRecord {
   version: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface FeedStockEntry {
+  id: number;
+  entryDate: string;
+  houseId: number;
+  houseName: string;
+  birdSex: BirdSex;
+  feedType: string;
+  quantity: string;
+  unit: 'bags' | 'kg';
+  notes: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FeedStockSummaryRow {
+  houseId: number;
+  houseCode: string;
+  houseName: string;
+  birdSex: BirdSex;
+  inwardBags: string;
+  inwardKg: string;
+  usedBags: string;
+  usedKg: string;
+  remainingBags: string;
+  remainingKg: string;
 }
 
 export interface MortalityRecord {

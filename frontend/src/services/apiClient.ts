@@ -4,11 +4,14 @@ import type {
   AttendanceStatus,
   AuditLogEntry,
   AuthUser,
+  BirdSex,
   DashboardData,
   DashboardRange,
   EggProductionRecord,
   Employee,
   FeedConsumptionRecord,
+  FeedStockEntry,
+  FeedStockSummaryRow,
   FlockBatch,
   HealthCheckResponse,
   House,
@@ -142,6 +145,17 @@ export async function deactivateHouse(
   return data.house;
 }
 
+export async function reactivateHouse(
+  id: number,
+  payload: { version: number; reason?: string },
+): Promise<House> {
+  const data = await apiRequest<{ house: House }>(`/houses/${id}/reactivate`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data.house;
+}
+
 export async function fetchBatches(): Promise<FlockBatch[]> {
   const data = await apiRequest<{ batches: FlockBatch[] }>('/batches');
   return data.batches;
@@ -238,6 +252,9 @@ export async function createUser(payload: {
   fullName: string;
   passcode: string;
   role: UserRole;
+  addToEmployeeRoster?: boolean;
+  designation?: string;
+  monthlySalary?: number;
 }): Promise<AppUser> {
   const data = await apiRequest<{ user: AppUser }>('/users', {
     method: 'POST',
@@ -381,6 +398,7 @@ export async function voidEggProduction(
 export async function fetchFeedConsumption(params?: {
   houseId?: number;
   batchId?: number;
+  birdSex?: BirdSex;
 }): Promise<{
   records: FeedConsumptionRecord[];
   totals: { bags: string; kg: string };
@@ -388,6 +406,7 @@ export async function fetchFeedConsumption(params?: {
   const query = new URLSearchParams();
   if (params?.houseId) query.set('houseId', String(params.houseId));
   if (params?.batchId) query.set('batchId', String(params.batchId));
+  if (params?.birdSex) query.set('birdSex', params.birdSex);
   const qs = query.toString();
   return apiRequest(`/feed-consumption${qs ? `?${qs}` : ''}`);
 }
@@ -395,6 +414,7 @@ export async function fetchFeedConsumption(params?: {
 export async function createFeedConsumption(payload: {
   batchId: number;
   feedDate: string;
+  birdSex: BirdSex;
   feedType: string;
   quantity: number;
   unit: 'bags' | 'kg';
@@ -410,6 +430,7 @@ export async function createFeedConsumption(payload: {
 export async function updateFeedConsumption(
   id: number,
   payload: {
+    birdSex: BirdSex;
     feedType: string;
     quantity: number;
     unit: 'bags' | 'kg';
@@ -423,6 +444,68 @@ export async function updateFeedConsumption(
     body: JSON.stringify(payload),
   });
   return data.record;
+}
+
+// Feed Stock (Inward + Remaining Summary)
+export async function fetchFeedStock(params?: {
+  houseId?: number;
+  birdSex?: BirdSex;
+}): Promise<{
+  records: FeedStockEntry[];
+  totals: { bags: string; kg: string };
+}> {
+  const query = new URLSearchParams();
+  if (params?.houseId) query.set('houseId', String(params.houseId));
+  if (params?.birdSex) query.set('birdSex', params.birdSex);
+  const qs = query.toString();
+  return apiRequest(`/feed-stock${qs ? `?${qs}` : ''}`);
+}
+
+export async function createFeedStock(payload: {
+  houseId: number;
+  entryDate: string;
+  birdSex: BirdSex;
+  feedType: string;
+  quantity: number;
+  unit: 'bags' | 'kg';
+  notes?: string;
+}): Promise<FeedStockEntry> {
+  const data = await apiRequest<{ record: FeedStockEntry }>('/feed-stock', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+export async function updateFeedStock(
+  id: number,
+  payload: {
+    birdSex: BirdSex;
+    feedType: string;
+    quantity: number;
+    unit: 'bags' | 'kg';
+    notes?: string;
+    version: number;
+    reason: string;
+  },
+): Promise<FeedStockEntry> {
+  const data = await apiRequest<{ record: FeedStockEntry }>(`/feed-stock/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+export async function fetchFeedStockSummary(params?: {
+  houseId?: number;
+}): Promise<FeedStockSummaryRow[]> {
+  const query = new URLSearchParams();
+  if (params?.houseId) query.set('houseId', String(params.houseId));
+  const qs = query.toString();
+  const data = await apiRequest<{ summary: FeedStockSummaryRow[] }>(
+    `/feed-stock/summary${qs ? `?${qs}` : ''}`,
+  );
+  return data.summary;
 }
 
 // Phase 5: Mortality
