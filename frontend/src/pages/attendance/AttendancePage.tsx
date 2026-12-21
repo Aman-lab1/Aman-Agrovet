@@ -1,37 +1,144 @@
-import { useEffect, useState } from 'react';
-import { PhaseNoticeBanner } from '../../components/common/PhaseNoticeBanner';
-import { fetchHouses } from '../../services/apiClient';
-import type { House } from '../../types';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  createAttendance,
+  fetchAttendanceRoster,
+  fetchHouses,
+  updateAttendance,
+} from '../../services/apiClient';
+import type { AttendanceRosterItem, AttendanceStatus, House } from '../../types';
 import { getTodayIsoDate } from '../../utils/flockMath';
+
+const STATUS_OPTIONS: { value: AttendanceStatus; label: string }[] = [
+  { value: 'present', label: 'Present' },
+  { value: 'half_day', label: 'Half-Day' },
+  { value: 'absent', label: 'Absent' },
+  { value: 'leave', label: 'Leave' },
+];
 
 export function AttendancePage() {
   const [houses, setHouses] = useState<House[]>([]);
-  const [loadingHouses, setLoadingHouses] = useState(true);
   const [attendanceDate, setAttendanceDate] = useState<string>(getTodayIsoDate);
   const [selectedHouseId, setSelectedHouseId] = useState<string>('all');
+  const [roster, setRoster] = useState<AttendanceRosterItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const houseIdNum = selectedHouseId === 'all' ? undefined : Number(selectedHouseId);
+      const [rosterRes, housesRes] = await Promise.all([
+        fetchAttendanceRoster({ date: attendanceDate, houseId: houseIdNum }),
+        fetchHouses(),
+      ]);
+      setRoster(rosterRes.roster);
+      setHouses(housesRes.filter((h) => h.isActive));
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to load attendance roster',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [attendanceDate, selectedHouseId]);
 
   useEffect(() => {
-    fetchHouses()
-      .then((rows) => setHouses(rows.filter((h) => h.isActive)))
-      .catch(() => setHouses([]))
-      .finally(() => setLoadingHouses(false));
-  }, []);
+    void loadData();
+  }, [loadData]);
+
+  async function handleMarkStatus(item: AttendanceRosterItem, newStatus: AttendanceStatus) {
+    setBanner(null);
+    const existing = item.attendance;
+
+    if (existing) {
+      if (existing.status === newStatus) return;
+      const reason = window.prompt(
+        `Correction reason for changing ${item.fullName}'s attendance (${attendanceDate}):`,
+      );
+      if (!reason || !reason.trim()) return;
+
+      setSavingId(item.id);
+      try {
+        await updateAttendance(existing.id, {
+          status: newStatus,
+          houseId: item.assignedHouseId,
+          version: existing.version,
+          reason: reason.trim(),
+        });
+        setBanner({
+          type: 'success',
+          text: `Updated ${item.fullName} to ${STATUS_OPTIONS.find((o) => o.value === newStatus)?.label}.`,
+        });
+        await loadData();
+      } catch (err) {
+        setBanner({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Failed to update attendance',
+        });
+      } finally {
+        setSavingId(null);
+      }
+      return;
+    }
+
+    setSavingId(item.id);
+    try {
+      await createAttendance({
+        employeeId: item.id,
+        houseId: item.assignedHouseId,
+        recordDate: attendanceDate,
+        status: newStatus,
+      });
+      setBanner({
+        type: 'success',
+        text: `Marked ${item.fullName} as ${STATUS_OPTIONS.find((o) => o.value === newStatus)?.label}.`,
+      });
+      await loadData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to mark attendance',
+      });
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  const counts = roster.reduce(
+    (acc, item) => {
+      if (item.attendance) {
+        acc[item.attendance.status] += 1;
+      }
+      return acc;
+    },
+    { present: 0, half_day: 0, absent: 0, leave: 0 },
+  );
 
   return (
     <div className="space-y-6">
-      <PhaseNoticeBanner
-        title="Phase 5 Preview — Connected in Phase 5"
-        description="House dropdown reads live PostgreSQL houses. Attendance marking (Present, Half-Day, Absent, Leave) and employee roster integration will be connected in Phase 5."
-      />
-
       <div>
         <h1 className="font-display text-xl font-bold tracking-tight text-foreground sm:text-2xl">
           Daily Attendance
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Single and bulk daily marking (Present, Half-Day, Absent, Leave) — one record per employee per date
+          Mark daily attendance (Present, Half-Day, Absent, Leave) — one record per employee per date
         </p>
       </div>
+
+      {banner && (
+        <div
+          role="status"
+          className={`rounded-lg border px-4 py-3 text-xs font-medium ${
+            banner.type === 'success'
+              ? 'border-status-nominal/40 bg-surface text-status-nominal'
+              : 'border-status-alert/40 bg-surface text-status-alert'
+          }`}
+        >
+          {banner.text}
+        </div>
+      )}
 
       <section className="rounded-lg border border-border bg-surface p-5">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -56,7 +163,6 @@ export function AttendancePage() {
               id="att-house"
               value={selectedHouseId}
               onChange={(e) => setSelectedHouseId(e.target.value)}
-              disabled={loadingHouses}
               className="mt-1 min-h-[48px] w-full rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground"
             >
               <option value="all">All Houses</option>
@@ -69,22 +175,80 @@ export function AttendancePage() {
           </div>
         </div>
 
-        <div className="mt-5 rounded-lg border border-border bg-background p-8 text-center">
-          <p className="font-display text-sm font-semibold text-foreground">
-            Daily Attendance Grid (Connected in Phase 5)
-          </p>
-          <p className="mx-auto mt-1 max-w-md text-xs text-muted">
-            Staff attendance marking and duplicate-date enforcement will be wired to PostgreSQL `attendance_records` in Phase 5.
-          </p>
+        <div className="mt-4 grid grid-cols-4 gap-3 rounded-lg border border-border bg-background p-3.5 text-center sm:text-left">
+          <div>
+            <p className="text-[11px] font-medium text-status-nominal">Present</p>
+            <p className="font-mono text-base font-semibold text-foreground">{counts.present}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-status-warning">Half-Day</p>
+            <p className="font-mono text-base font-semibold text-foreground">{counts.half_day}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-status-alert">Absent</p>
+            <p className="font-mono text-base font-semibold text-foreground">{counts.absent}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-muted">Leave</p>
+            <p className="font-mono text-base font-semibold text-foreground">{counts.leave}</p>
+          </div>
         </div>
 
-        <button
-          type="button"
-          disabled
-          className="mt-5 min-h-[48px] w-full cursor-not-allowed rounded-md bg-primary/50 px-5 py-2.5 text-sm font-medium text-white sm:w-auto"
-        >
-          Save Attendance (Connected in Phase 5)
-        </button>
+        <div className="mt-4 divide-y divide-border rounded-lg border border-border">
+          {loading ? (
+            <div className="p-6 text-center text-xs text-muted">Loading active employees...</div>
+          ) : roster.length === 0 ? (
+            <div className="p-6 text-center text-xs text-muted">
+              No active employees found. Add employees in the Employees module first.
+            </div>
+          ) : (
+            roster.map((item) => {
+              const currentStatus = item.attendance?.status ?? null;
+              const isBusy = savingId === item.id;
+
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">
+                      {item.fullName}{' '}
+                      <span className="font-mono text-xs font-normal text-muted">
+                        ({item.employeeCode})
+                      </span>
+                    </p>
+                    <p className="text-xs text-muted">
+                      {item.designation}
+                      {item.assignedHouseName ? ` · ${item.assignedHouseName}` : ''}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                    {STATUS_OPTIONS.map((opt) => {
+                      const active = currentStatus === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleMarkStatus(item, opt.value)}
+                          className={`min-h-[44px] rounded-md border px-3 py-1.5 text-xs font-medium transition-all duration-200 disabled:opacity-50 ${
+                            active
+                              ? 'border-primary bg-primary text-white shadow-sm'
+                              : 'border-border bg-background text-foreground hover:border-primary/40'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </section>
     </div>
   );

@@ -1,12 +1,19 @@
 import type {
   AppUser,
+  AttendanceRosterItem,
+  AttendanceStatus,
   AuditLogEntry,
   AuthUser,
+  DashboardData,
+  DashboardRange,
+  EggProductionRecord,
   Employee,
+  FeedConsumptionRecord,
   FlockBatch,
   HealthCheckResponse,
   House,
   LoginResponse,
+  MortalityRecord,
   UserRole,
 } from '../types';
 import { frontendEnv } from '../utils/env';
@@ -86,7 +93,7 @@ export async function fetchCurrentUser(): Promise<AuthUser> {
   return data.user;
 }
 
-// Houses
+// Houses & Batches
 export async function fetchHouses(): Promise<House[]> {
   const data = await apiRequest<{ houses: House[] }>('/houses');
   return data.houses;
@@ -135,7 +142,6 @@ export async function deactivateHouse(
   return data.house;
 }
 
-// Flock Batches
 export async function fetchBatches(): Promise<FlockBatch[]> {
   const data = await apiRequest<{ batches: FlockBatch[] }>('/batches');
   return data.batches;
@@ -168,7 +174,7 @@ export async function closeBatch(
   return data.batch;
 }
 
-// Employees (Owner-Only)
+// Employees & Users (Owner-Only)
 export async function fetchEmployees(): Promise<Employee[]> {
   const data = await apiRequest<{ employees: Employee[] }>('/employees');
   return data.employees;
@@ -222,7 +228,6 @@ export async function deactivateEmployee(
   return data.employee;
 }
 
-// App Users (Owner-Only)
 export async function fetchUsers(): Promise<AppUser[]> {
   const data = await apiRequest<{ users: AppUser[] }>('/users');
   return data.users;
@@ -271,4 +276,211 @@ export async function fetchAuditLogs(params?: {
     `/audit-logs${qs ? `?${qs}` : ''}`,
   );
   return data.auditLogs;
+}
+
+// Phase 5: Attendance
+export async function fetchAttendanceRoster(params: {
+  date: string;
+  houseId?: number;
+}): Promise<{ recordDate: string; roster: AttendanceRosterItem[] }> {
+  const query = new URLSearchParams({ date: params.date });
+  if (params.houseId) query.set('houseId', String(params.houseId));
+  return apiRequest<{ recordDate: string; roster: AttendanceRosterItem[] }>(
+    `/attendance/roster?${query.toString()}`,
+  );
+}
+
+export async function createAttendance(payload: {
+  employeeId: number;
+  houseId?: number | null;
+  recordDate: string;
+  status: AttendanceStatus;
+  notes?: string;
+}): Promise<void> {
+  await apiRequest('/attendance', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAttendance(
+  id: number,
+  payload: {
+    status: AttendanceStatus;
+    houseId?: number | null;
+    notes?: string;
+    version: number;
+    reason: string;
+  },
+): Promise<void> {
+  await apiRequest(`/attendance/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+// Phase 5: Egg Production
+export async function fetchEggProduction(params?: {
+  houseId?: number;
+  batchId?: number;
+}): Promise<EggProductionRecord[]> {
+  const query = new URLSearchParams();
+  if (params?.houseId) query.set('houseId', String(params.houseId));
+  if (params?.batchId) query.set('batchId', String(params.batchId));
+  const qs = query.toString();
+  const data = await apiRequest<{ records: EggProductionRecord[] }>(
+    `/egg-production${qs ? `?${qs}` : ''}`,
+  );
+  return data.records;
+}
+
+export async function createEggProduction(payload: {
+  batchId: number;
+  collectionDate: string;
+  hatchingEggs: number;
+  commercialEggs: number;
+  rejectEggs: number;
+  notes?: string;
+}): Promise<EggProductionRecord> {
+  const data = await apiRequest<{ record: EggProductionRecord }>('/egg-production', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+export async function updateEggProduction(
+  id: number,
+  payload: {
+    hatchingEggs: number;
+    commercialEggs: number;
+    rejectEggs: number;
+    notes?: string;
+    version: number;
+    reason: string;
+  },
+): Promise<EggProductionRecord> {
+  const data = await apiRequest<{ record: EggProductionRecord }>(`/egg-production/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+export async function voidEggProduction(
+  id: number,
+  payload: { version: number; reason: string },
+): Promise<void> {
+  await apiRequest(`/egg-production/${id}/void`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+// Phase 5: Feed Consumption
+export async function fetchFeedConsumption(params?: {
+  houseId?: number;
+  batchId?: number;
+}): Promise<{
+  records: FeedConsumptionRecord[];
+  totals: { bags: string; kg: string };
+}> {
+  const query = new URLSearchParams();
+  if (params?.houseId) query.set('houseId', String(params.houseId));
+  if (params?.batchId) query.set('batchId', String(params.batchId));
+  const qs = query.toString();
+  return apiRequest(`/feed-consumption${qs ? `?${qs}` : ''}`);
+}
+
+export async function createFeedConsumption(payload: {
+  batchId: number;
+  feedDate: string;
+  feedType: string;
+  quantity: number;
+  unit: 'bags' | 'kg';
+  notes?: string;
+}): Promise<FeedConsumptionRecord> {
+  const data = await apiRequest<{ record: FeedConsumptionRecord }>('/feed-consumption', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+export async function updateFeedConsumption(
+  id: number,
+  payload: {
+    feedType: string;
+    quantity: number;
+    unit: 'bags' | 'kg';
+    notes?: string;
+    version: number;
+    reason: string;
+  },
+): Promise<FeedConsumptionRecord> {
+  const data = await apiRequest<{ record: FeedConsumptionRecord }>(`/feed-consumption/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+// Phase 5: Mortality
+export async function fetchMortality(params?: {
+  houseId?: number;
+  batchId?: number;
+}): Promise<MortalityRecord[]> {
+  const query = new URLSearchParams();
+  if (params?.houseId) query.set('houseId', String(params.houseId));
+  if (params?.batchId) query.set('batchId', String(params.batchId));
+  const qs = query.toString();
+  const data = await apiRequest<{ records: MortalityRecord[] }>(
+    `/mortality${qs ? `?${qs}` : ''}`,
+  );
+  return data.records;
+}
+
+export async function createMortality(payload: {
+  batchId: number;
+  mortalityDate: string;
+  femalesCount: number;
+  malesCount: number;
+  reasonCategory: string;
+  notes?: string;
+}): Promise<MortalityRecord> {
+  const data = await apiRequest<{ record: MortalityRecord }>('/mortality', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+export async function updateMortality(
+  id: number,
+  payload: {
+    femalesCount: number;
+    malesCount: number;
+    reasonCategory: string;
+    notes?: string;
+    version: number;
+    reason: string;
+  },
+): Promise<MortalityRecord> {
+  const data = await apiRequest<{ record: MortalityRecord }>(`/mortality/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+// Phase 5: Live Dashboard
+export async function fetchDashboard(params: {
+  range: DashboardRange;
+  houseId?: number;
+  date?: string;
+}): Promise<DashboardData> {
+  const query = new URLSearchParams({ range: params.range });
+  if (params.houseId) query.set('houseId', String(params.houseId));
+  if (params.date) query.set('date', params.date);
+  return apiRequest<DashboardData>(`/dashboard?${query.toString()}`);
 }

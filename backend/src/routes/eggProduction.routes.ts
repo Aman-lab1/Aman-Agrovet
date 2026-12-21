@@ -1,0 +1,19 @@
+import { Router } from 'express';
+import {
+  createEggProduction,
+  listEggProduction,
+  updateEggProduction,
+  voidEggProduction,
+} from '../controllers/eggProduction.controller.js';
+import { requireAuth } from '../middleware/auth.js';
+
+const router = Router();
+
+router.use(requireAuth);
+
+router.get('/', listEggProduction);
+router.post('/', createEggProduction);
+router.patch('/:id', updateEggProduction);
+router.patch('/:id/void', voidEggProduction);
+
+export default router;

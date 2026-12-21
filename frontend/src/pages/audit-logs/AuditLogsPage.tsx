@@ -5,6 +5,62 @@ import { useAuth } from '../../contexts/AuthContext';
 import { fetchAuditLogs } from '../../services/apiClient';
 import type { AuditLogEntry } from '../../types';
 
+const ENTITY_LABELS: Record<string, string> = {
+  house: 'House',
+  flock_batch: 'Flock Batch',
+  employee: 'Employee',
+  user: 'App User',
+  attendance: 'Attendance',
+  egg_production: 'Egg Production',
+  feed_consumption: 'Feed Consumption',
+  mortality: 'Mortality',
+};
+
+const FIELD_LABELS: Record<string, string> = {
+  houseCode: 'Code',
+  houseName: 'Name',
+  primarySupervisorName: 'Supervisor',
+  isActive: 'Active',
+  batchCode: 'Batch',
+  placementDate: 'Placement',
+  startingAgeWeeks: 'Start Age (Wks)',
+  initialFemales: 'Initial Females',
+  initialMales: 'Initial Males',
+  status: 'Status',
+  closedDate: 'Closed Date',
+  fullName: 'Name',
+  designation: 'Role/Designation',
+  monthlySalary: 'Salary (₹)',
+  hatchingEggs: 'Hatching',
+  commercialEggs: 'Commercial',
+  rejectEggs: 'Reject',
+  femalesCount: 'Female Deaths',
+  malesCount: 'Male Deaths',
+  reasonCategory: 'Reason',
+  feedType: 'Feed Type',
+  quantity: 'Quantity',
+  date: 'Date',
+  notes: 'Notes',
+  passcodeReset: 'Passcode Reset',
+};
+
+function formatHumanValues(values: Record<string, unknown> | null): string {
+  if (!values) return '—';
+  const parts = Object.entries(values)
+    .filter(([, val]) => val !== null && val !== undefined && val !== '')
+    .map(([key, val]) => {
+      const label = FIELD_LABELS[key] ?? key;
+      if (key === 'isActive') {
+        return `Status: ${val ? 'Active' : 'Inactive'}`;
+      }
+      if (typeof val === 'boolean') {
+        return `${label}: ${val ? 'Yes' : 'No'}`;
+      }
+      return `${label}: ${String(val)}`;
+    });
+  return parts.length > 0 ? parts.join(' · ') : '—';
+}
+
 export function AuditLogsPage() {
   const { isOwner } = useAuth();
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
@@ -62,16 +118,20 @@ export function AuditLogsPage() {
 
       <div className="flex flex-wrap gap-3 rounded-lg border border-border bg-surface p-4">
         <select
-          aria-label="Filter by entity type"
+          aria-label="Filter by module"
           value={entityFilter}
           onChange={(e) => setEntityFilter(e.target.value)}
           className="min-h-[44px] rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground sm:min-h-[38px]"
         >
-          <option value="">All Entities</option>
-          <option value="house">House</option>
-          <option value="flock_batch">Flock Batch</option>
-          <option value="employee">Employee</option>
-          <option value="user">App User</option>
+          <option value="">All Modules</option>
+          <option value="house">Houses</option>
+          <option value="flock_batch">Flock Batches</option>
+          <option value="attendance">Attendance</option>
+          <option value="egg_production">Egg Production</option>
+          <option value="feed_consumption">Feed Consumption</option>
+          <option value="mortality">Mortality</option>
+          <option value="employee">Employees</option>
+          <option value="user">App Users</option>
         </select>
 
         <select
@@ -81,9 +141,10 @@ export function AuditLogsPage() {
           className="min-h-[44px] rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground sm:min-h-[38px]"
         >
           <option value="">All Actions</option>
-          <option value="CREATE">CREATE</option>
-          <option value="UPDATE">UPDATE</option>
-          <option value="DEACTIVATE">DEACTIVATE</option>
+          <option value="CREATE">Created</option>
+          <option value="UPDATE">Updated</option>
+          <option value="VOID">Voided</option>
+          <option value="DEACTIVATE">Deactivated</option>
         </select>
       </div>
 
@@ -104,9 +165,9 @@ export function AuditLogsPage() {
                 <th className="whitespace-nowrap px-4 py-3">Timestamp</th>
                 <th className="whitespace-nowrap px-4 py-3">Actor</th>
                 <th className="whitespace-nowrap px-4 py-3">Action</th>
-                <th className="whitespace-nowrap px-4 py-3">Entity</th>
+                <th className="whitespace-nowrap px-4 py-3">Module</th>
                 <th className="whitespace-nowrap px-4 py-3">Summary</th>
-                <th className="whitespace-nowrap px-4 py-3">Details / Diff</th>
+                <th className="whitespace-nowrap px-4 py-3">Values &amp; Reason</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -121,7 +182,7 @@ export function AuditLogsPage() {
               ) : logs.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-10 text-center text-xs text-muted">
-                    No audit log entries found. Create or update a House, Batch, Employee, or User to see live entries.
+                    No audit log entries found.
                   </td>
                 </tr>
               ) : (
@@ -137,17 +198,28 @@ export function AuditLogsPage() {
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-primary">
                       {entry.action}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-foreground">
-                      {entry.entityType} #{entry.entityId}
+                    <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-foreground">
+                      {ENTITY_LABELS[entry.entityType] ?? entry.entityType}
                     </td>
                     <td className="px-4 py-3 text-xs text-foreground">
-                      <p>{entry.summaryText}</p>
+                      <p className="font-medium">{entry.summaryText}</p>
                       {entry.reason && (
                         <p className="mt-1 text-[11px] text-muted">Reason: {entry.reason}</p>
                       )}
                     </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-muted">
-                      {entry.updatedValues ? JSON.stringify(entry.updatedValues) : '—'}
+                    <td className="px-4 py-3 text-xs text-muted">
+                      {entry.previousValues && (
+                        <p className="text-[11px]">
+                          <span className="font-semibold text-foreground">Before:</span>{' '}
+                          {formatHumanValues(entry.previousValues)}
+                        </p>
+                      )}
+                      {entry.updatedValues && (
+                        <p className="mt-0.5 text-[11px]">
+                          <span className="font-semibold text-foreground">After:</span>{' '}
+                          {formatHumanValues(entry.updatedValues)}
+                        </p>
+                      )}
                     </td>
                   </tr>
                 ))

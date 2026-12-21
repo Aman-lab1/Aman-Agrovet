@@ -91,3 +91,120 @@ export interface AuditLogEntry {
   reason: string | null;
   createdAt: string;
 }
+
+export type AttendanceStatus = 'present' | 'half_day' | 'absent' | 'leave';
+
+export interface AttendanceRosterItem {
+  id: number;
+  employeeCode: string;
+  fullName: string;
+  designation: string;
+  assignedHouseId: number | null;
+  assignedHouseName: string | null;
+  attendance: {
+    id: number;
+    employeeId: number;
+    houseId: number | null;
+    recordDate: string;
+    status: AttendanceStatus;
+    notes: string | null;
+    version: number;
+    updatedAt: string;
+  } | null;
+}
+
+export interface EggProductionRecord {
+  id: number;
+  houseId: number;
+  houseName: string;
+  batchId: number;
+  batchCode: string;
+  initialFemales: number;
+  openingLiveFemales: number;
+  collectionDate: string;
+  hatchingEggs: number;
+  commercialEggs: number;
+  rejectEggs: number;
+  notes: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FeedConsumptionRecord {
+  id: number;
+  houseId: number;
+  houseName: string;
+  batchId: number;
+  batchCode: string;
+  feedDate: string;
+  feedType: string;
+  quantity: string;
+  unit: 'bags' | 'kg';
+  notes: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MortalityRecord {
+  id: number;
+  houseId: number;
+  houseName: string;
+  batchId: number;
+  batchCode: string;
+  mortalityDate: string;
+  femalesCount: number;
+  malesCount: number;
+  reasonCategory: string;
+  notes: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DashboardRange = 'today' | 'last_7_days' | 'this_month' | 'cumulative';
+
+export interface DashboardBatchMetric {
+  id: number;
+  houseId: number;
+  houseCode: string;
+  houseName: string;
+  primarySupervisorName: string | null;
+  batchCode: string;
+  placementDate: string;
+  startingAgeWeeks: number;
+  initialFemales: number;
+  initialMales: number;
+  flockAgeLabel: string;
+  openingLiveFemales: number;
+  openingLiveMales: number;
+  currentLiveFemales: number;
+  currentLiveMales: number;
+  periodFemaleDeaths: number;
+  periodMaleDeaths: number;
+  cumulativeFemaleDeaths: number;
+  cumulativeMaleDeaths: number;
+  hatchingEggs: number;
+  commercialEggs: number;
+  rejectEggs: number;
+  feedBags: number;
+  feedKg: number;
+}
+
+export interface DashboardData {
+  range: DashboardRange;
+  referenceDate: string;
+  startDate: string | null;
+  endDate: string;
+  totalHouses: number;
+  activeBatchesCount: number;
+  attendance: {
+    totalActiveStaff: number;
+    present: number;
+    halfDay: number;
+    absent: number;
+    leave: number;
+  };
+  batches: DashboardBatchMetric[];
+}
