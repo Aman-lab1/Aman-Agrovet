@@ -1,6 +1,7 @@
 import { Download } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
+import { RefreshingBar, TableSkeleton } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   fetchBatches,
@@ -429,6 +430,8 @@ export function ReportsPage() {
         })}
       </div>
 
+      <RefreshingBar active={loading && Boolean(eggSalesSummary)} />
+
       {error && (
         <div
           role="alert"
@@ -438,8 +441,8 @@ export function ReportsPage() {
         </div>
       )}
 
-      {loading ? (
-        <div className="h-48 animate-pulse rounded-xl border border-border bg-surface p-5" />
+      {loading && !eggSalesSummary ? (
+        <TableSkeleton rows={6} />
       ) : (
         <>
           {/* TAB 1: EGGS & HE DISPATCHES */}

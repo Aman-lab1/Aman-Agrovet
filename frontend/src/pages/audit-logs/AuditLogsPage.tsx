@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
+import { ListSkeleton, RefreshingBar } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchAuditLogs } from '../../services/apiClient';
 import type { AuditLogEntry } from '../../types';
@@ -109,9 +110,10 @@ export function AuditLogsPage() {
         <button
           type="button"
           onClick={() => void loadLogs()}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-border bg-surface px-4 py-2 text-xs font-medium text-foreground transition-colors hover:border-primary/40"
+          disabled={loading}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-border bg-surface px-4 py-2 text-xs font-medium text-foreground transition-colors hover:border-primary/40 disabled:opacity-50"
         >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           <span>Refresh</span>
         </button>
       </div>
@@ -148,6 +150,8 @@ export function AuditLogsPage() {
         </select>
       </div>
 
+      <RefreshingBar active={loading && logs.length > 0} />
+
       {error && (
         <div
           role="alert"
@@ -157,77 +161,73 @@ export function AuditLogsPage() {
         </div>
       )}
 
-      <div className="overflow-hidden rounded-lg border border-border bg-surface">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-border bg-background text-xs font-semibold uppercase tracking-wide text-muted">
-                <th className="whitespace-nowrap px-4 py-3">Timestamp</th>
-                <th className="whitespace-nowrap px-4 py-3">Actor</th>
-                <th className="whitespace-nowrap px-4 py-3">Action</th>
-                <th className="whitespace-nowrap px-4 py-3">Module</th>
-                <th className="whitespace-nowrap px-4 py-3">Summary</th>
-                <th className="whitespace-nowrap px-4 py-3">Values &amp; Reason</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {loading ? (
-                Array.from({ length: 4 }).map((_, idx) => (
-                  <tr key={idx}>
-                    <td colSpan={6} className="px-4 py-4">
-                      <div className="h-4 w-full animate-pulse rounded bg-background" />
-                    </td>
-                  </tr>
-                ))
-              ) : logs.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-xs text-muted">
-                    No audit log entries found.
-                  </td>
+      {loading && logs.length === 0 ? (
+        <ListSkeleton count={5} />
+      ) : (
+        <div className="overflow-hidden rounded-lg border border-border bg-surface">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-border bg-background text-xs font-semibold uppercase tracking-wide text-muted">
+                  <th className="whitespace-nowrap px-4 py-3">Timestamp</th>
+                  <th className="whitespace-nowrap px-4 py-3">Actor</th>
+                  <th className="whitespace-nowrap px-4 py-3">Action</th>
+                  <th className="whitespace-nowrap px-4 py-3">Module</th>
+                  <th className="whitespace-nowrap px-4 py-3">Summary</th>
+                  <th className="whitespace-nowrap px-4 py-3">Values &amp; Reason</th>
                 </tr>
-              ) : (
-                logs.map((entry) => (
-                  <tr key={entry.id} className="align-top hover:bg-background/60">
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-muted">
-                      {new Date(entry.createdAt).toLocaleString()}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <p className="font-medium text-foreground">{entry.actorName}</p>
-                      <p className="font-mono text-[11px] text-muted">{entry.actorUsername}</p>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-primary">
-                      {entry.action}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-foreground">
-                      {ENTITY_LABELS[entry.entityType] ?? entry.entityType}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-foreground">
-                      <p className="font-medium">{entry.summaryText}</p>
-                      {entry.reason && (
-                        <p className="mt-1 text-[11px] text-muted">Reason: {entry.reason}</p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-muted">
-                      {entry.previousValues && (
-                        <p className="text-[11px]">
-                          <span className="font-semibold text-foreground">Before:</span>{' '}
-                          {formatHumanValues(entry.previousValues)}
-                        </p>
-                      )}
-                      {entry.updatedValues && (
-                        <p className="mt-0.5 text-[11px]">
-                          <span className="font-semibold text-foreground">After:</span>{' '}
-                          {formatHumanValues(entry.updatedValues)}
-                        </p>
-                      )}
+              </thead>
+              <tbody className="divide-y divide-border">
+                {logs.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-xs text-muted">
+                      No audit log entries found.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  logs.map((entry) => (
+                    <tr key={entry.id} className="align-top hover:bg-background/60">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-muted">
+                        {new Date(entry.createdAt).toLocaleString()}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <p className="font-medium text-foreground">{entry.actorName}</p>
+                        <p className="font-mono text-[11px] text-muted">{entry.actorUsername}</p>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-primary">
+                        {entry.action}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-foreground">
+                        {ENTITY_LABELS[entry.entityType] ?? entry.entityType}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-foreground">
+                        <p className="font-medium">{entry.summaryText}</p>
+                        {entry.reason && (
+                          <p className="mt-1 text-[11px] text-muted">Reason: {entry.reason}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-muted">
+                        {entry.previousValues && (
+                          <p className="text-[11px]">
+                            <span className="font-semibold text-foreground">Before:</span>{' '}
+                            {formatHumanValues(entry.previousValues)}
+                          </p>
+                        )}
+                        {entry.updatedValues && (
+                          <p className="mt-0.5 text-[11px]">
+                            <span className="font-semibold text-foreground">After:</span>{' '}
+                            {formatHumanValues(entry.updatedValues)}
+                          </p>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

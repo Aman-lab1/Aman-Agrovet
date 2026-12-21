@@ -5,11 +5,13 @@ import {
   ChevronDown,
   ChevronUp,
   Egg,
+  Loader2,
   PackagePlus,
   Truck,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { AddPageSkeleton, RefreshingBar } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   createEggProduction,
@@ -62,6 +64,7 @@ export function AddDataPage() {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [heSummary, setHeSummary] = useState<EggSalesSummary | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Accordion state: Block 1 open by default, Blocks 2 & 3 collapsed
@@ -108,6 +111,7 @@ export function AddDataPage() {
   const loadContext = useCallback(
     async (targetDate: string) => {
       setLoadError(null);
+      setRefreshing(true);
       try {
         const [housesList, dashData, salesSummary] = await Promise.all([
           fetchHouses(),
@@ -133,6 +137,7 @@ export function AddDataPage() {
         setLoadError(err instanceof Error ? err.message : 'Failed to load farm data');
       } finally {
         setInitialLoading(false);
+        setRefreshing(false);
       }
     },
     [user?.defaultHouseId],
@@ -495,6 +500,30 @@ export function AddDataPage() {
 
   const remainingHeStock = heSummary?.remainingHeStock ?? dashboard?.heStock.remainingHeStock ?? 0;
 
+  if (initialLoading) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-4 pb-8">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display text-xl font-bold tracking-tight text-foreground">
+              + Add Daily Data
+            </h1>
+            <p className="mt-0.5 text-xs text-muted">
+              Fast mobile entry for daily production, feed restock, and HE dispatches
+            </p>
+          </div>
+          <Link
+            to="/"
+            className="inline-flex min-h-[44px] items-center rounded-md border border-border bg-surface px-3.5 text-xs font-semibold text-foreground hover:bg-background"
+          >
+            Dashboard
+          </Link>
+        </div>
+        <AddPageSkeleton />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-2xl space-y-4 pb-8">
       {/* Page Header */}
@@ -514,6 +543,8 @@ export function AddDataPage() {
           Dashboard
         </Link>
       </div>
+
+      <RefreshingBar active={refreshing} />
 
       {/* Top Sticky-Friendly House Selector */}
       <section className="rounded-xl border border-border bg-surface p-4 shadow-sm">
@@ -883,9 +914,10 @@ export function AddDataPage() {
             <button
               type="submit"
               disabled={savingDaily || !activeBatch}
-              className="min-h-[48px] w-full rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {savingDaily ? 'Saving Daily Production...' : 'Save Daily Production'}
+              {savingDaily && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              <span>{savingDaily ? 'Saving Daily Production...' : 'Save Daily Production'}</span>
             </button>
           </form>
         )}
@@ -1035,9 +1067,10 @@ export function AddDataPage() {
             <button
               type="submit"
               disabled={savingStock}
-              className="min-h-[48px] w-full rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {savingStock ? 'Saving Feed Restock...' : 'Save Feed Received'}
+              {savingStock && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              <span>{savingStock ? 'Saving Feed Restock...' : 'Save Feed Received'}</span>
             </button>
           </form>
         )}
@@ -1180,9 +1213,10 @@ export function AddDataPage() {
             <button
               type="submit"
               disabled={savingSale}
-              className="min-h-[48px] w-full rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {savingSale ? 'Saving HE Dispatch...' : 'Save HE Dispatch'}
+              {savingSale && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              <span>{savingSale ? 'Saving HE Dispatch...' : 'Save HE Dispatch'}</span>
             </button>
           </form>
         )}

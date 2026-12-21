@@ -1,5 +1,6 @@
 import { Bell, Egg, PackagePlus, RefreshCw, Truck } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ListSkeleton, RefreshingBar } from '../../components/common/Skeletons';
 import { fetchHouses, fetchNotifications } from '../../services/apiClient';
 import type { House, NotificationFeedItem, NotificationType } from '../../types';
 
@@ -124,6 +125,8 @@ export function NotificationsPage() {
         </select>
       </div>
 
+      <RefreshingBar active={loading && items.length > 0} />
+
       {error && (
         <div
           role="alert"
@@ -133,15 +136,8 @@ export function NotificationsPage() {
         </div>
       )}
 
-      {loading ? (
-        <div className="space-y-3">
-          {Array.from({ length: 4 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="h-24 animate-pulse rounded-xl border border-border bg-surface p-4"
-            />
-          ))}
-        </div>
+      {loading && items.length === 0 ? (
+        <ListSkeleton count={5} />
       ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-border bg-surface p-8 text-center">
           <Bell className="mx-auto h-7 w-7 text-muted" aria-hidden="true" />

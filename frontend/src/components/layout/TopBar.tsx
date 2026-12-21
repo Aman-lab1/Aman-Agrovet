@@ -1,6 +1,7 @@
 import { LogOut } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { BrandLogo } from '../common/BrandLogo';
 import { NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -18,9 +19,11 @@ export function TopBar() {
   return (
     <>
       <header className="sticky top-0 z-20 flex h-[52px] items-center justify-between gap-3 border-b border-border bg-surface px-4 lg:h-14 lg:px-8">
-        <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="lg:hidden">
+            <BrandLogo size="sm" />
+          </span>
           <p className="truncate font-display text-sm font-bold text-foreground lg:text-base">
-            <span className="lg:hidden">AMAN Agrovet · </span>
             {currentItem.label}
           </p>
         </div>

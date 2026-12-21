@@ -1,7 +1,9 @@
+import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
 import { PasscodeResetModal } from '../../components/common/PasscodeResetModal';
+import { RefreshingBar, SettingsSkeleton } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   closeBatch,
@@ -379,7 +381,13 @@ export function SettingsPage() {
         })}
       </div>
 
-      {activeTab === 'houses' && (
+      <RefreshingBar active={loading && houses.length > 0} />
+
+      {loading && houses.length === 0 ? (
+        <SettingsSkeleton />
+      ) : (
+        <>
+          {activeTab === 'houses' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <section className="rounded-lg border border-border bg-surface p-5">
             <div className="flex items-center justify-between">
@@ -452,9 +460,10 @@ export function SettingsPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="min-h-[44px] rounded-md bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-60"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-md bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-60"
               >
-                {submitting ? 'Saving...' : editingHouse ? 'Update House' : 'Add House'}
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                <span>{submitting ? 'Saving...' : editingHouse ? 'Update House' : 'Add House'}</span>
               </button>
             </form>
           </section>
@@ -464,9 +473,7 @@ export function SettingsPage() {
               Configured Houses
             </h2>
             <div className="mt-3 divide-y divide-border rounded-md border border-border">
-              {loading ? (
-                <div className="p-4 text-xs text-muted">Loading houses...</div>
-              ) : houses.length === 0 ? (
+              {houses.length === 0 ? (
                 <div className="p-4 text-xs text-muted">No houses created yet.</div>
               ) : (
                 houses.map((item) => (
@@ -613,9 +620,10 @@ export function SettingsPage() {
                 <button
                   type="submit"
                   disabled={submitting || houses.length === 0}
-                  className="min-h-[44px] rounded-md bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-60"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-md bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-60"
                 >
-                  {submitting ? 'Starting...' : 'Start Breeder Batch'}
+                  {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                  <span>{submitting ? 'Starting...' : 'Start Breeder Batch'}</span>
                 </button>
               </div>
             </form>
@@ -773,13 +781,16 @@ export function SettingsPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="min-h-[44px] rounded-md bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-60"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-md bg-primary px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-60"
               >
-                {submitting
-                  ? 'Saving...'
-                  : editingUser
-                    ? 'Update User Account'
-                    : 'Create User Account'}
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                <span>
+                  {submitting
+                    ? 'Saving...'
+                    : editingUser
+                      ? 'Update User Account'
+                      : 'Create User Account'}
+                </span>
               </button>
             </form>
           </section>
@@ -843,6 +854,8 @@ export function SettingsPage() {
             </div>
           </section>
         </div>
+      )}
+        </>
       )}
 
       <ConfirmModal

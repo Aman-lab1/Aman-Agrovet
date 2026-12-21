@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AppLoader } from './components/common/AppLoader';
 import { AppLayout } from './components/layout/AppLayout';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { LoginPage } from './pages/auth/LoginPage';
@@ -28,20 +29,6 @@ const SettingsPage = lazy(() =>
   import('./pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
 
-function RouteLoadingFallback() {
-  return (
-    <div className="flex min-h-[240px] items-center justify-center">
-      <div className="flex items-center gap-2.5 text-xs font-medium text-muted">
-        <span
-          className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary"
-          aria-hidden="true"
-        />
-        <span>Loading...</span>
-      </div>
-    </div>
-  );
-}
-
 function OwnerRoute({ children }: { children: ReactNode }) {
   const { isOwner } = useAuth();
   if (!isOwner) {
@@ -54,11 +41,7 @@ function AuthenticatedRoutes() {
   const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <p className="font-mono text-sm text-muted">Verifying session...</p>
-      </div>
-    );
+    return <AppLoader fullScreen label="Verifying session..." />;
   }
 
   if (!isAuthenticated) {
@@ -67,7 +50,7 @@ function AuthenticatedRoutes() {
 
   return (
     <AppLayout>
-      <Suspense fallback={<RouteLoadingFallback />}>
+      <Suspense fallback={<AppLoader label="Loading page..." />}>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/add" element={<AddDataPage />} />

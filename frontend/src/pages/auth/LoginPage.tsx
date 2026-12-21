@@ -1,5 +1,6 @@
-import { Lock } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { BrandLogo } from '../../components/common/BrandLogo';
 import { useAuth } from '../../contexts/AuthContext';
 
 export function LoginPage() {
@@ -31,18 +32,8 @@ export function LoginPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
       <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 sm:p-8">
-        <div className="flex items-center gap-3 border-b border-border pb-4">
-          <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary text-white">
-            <Lock className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="font-display text-lg font-bold tracking-tight text-foreground">
-              AMAN Agrovet V3
-            </h1>
-            <p className="text-xs text-muted">
-              Internal Poultry Operations · Sign In
-            </p>
-          </div>
+        <div className="border-b border-border pb-4">
+          <BrandLogo size="md" showWordmark subtitle="Internal Poultry Operations · Sign In" />
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -88,9 +79,10 @@ export function LoginPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="min-h-[48px] w-full rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-white transition-colors duration-200 hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-white transition-colors duration-200 hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitting ? 'Signing In...' : 'Sign In'}
+            {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            <span>{submitting ? 'Signing In...' : 'Sign In'}</span>
           </button>
         </form>
 

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { DashboardSkeleton, RefreshingBar } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchDashboard, fetchHouses } from '../../services/apiClient';
 import type { DashboardData, DashboardHouseEggBreakdown, DashboardRange, House } from '../../types';
@@ -173,6 +174,8 @@ export function DashboardPage() {
         })}
       </div>
 
+      <RefreshingBar active={loading && Boolean(data)} />
+
       {error && (
         <div
           role="alert"
@@ -182,15 +185,8 @@ export function DashboardPage() {
         </div>
       )}
 
-      {loading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="h-36 animate-pulse rounded-xl border border-border bg-surface p-5"
-            />
-          ))}
-        </div>
+      {loading && !data ? (
+        <DashboardSkeleton />
       ) : (
         <>
           {/* 4 Egg Production Cards with Expandable House-Wise Breakdowns */}

@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom';
+import { BrandLogo } from '../common/BrandLogo';
 import { NAV_ITEMS } from '../../config/navigation';
 import { useAuth } from '../../contexts/AuthContext';
 import { useHealthCheck } from '../../hooks/useHealthCheck';
@@ -11,13 +12,8 @@ export function Sidebar() {
 
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-border bg-surface lg:flex">
-      <div className="flex h-14 items-center border-b border-border px-5">
-        <div>
-          <span className="font-display text-base font-bold tracking-tight text-foreground">
-            AMAN Agrovet V3
-          </span>
-          <p className="text-[11px] text-muted">Broiler Breeder Ops</p>
-        </div>
+      <div className="flex h-14 items-center border-b border-border px-4">
+        <BrandLogo size="sm" showWordmark subtitle="Broiler Breeder Ops" />
       </div>
 
       <nav aria-label="Primary navigation" className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
