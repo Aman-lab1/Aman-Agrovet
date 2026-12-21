@@ -1,4 +1,4 @@
-import { Download } from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
 import { RefreshingBar, TableSkeleton } from '../../components/common/Skeletons';
@@ -26,8 +26,15 @@ import type {
   MortalityRecord,
 } from '../../types';
 import { formatNumber, formatPercent, getTodayIsoDate } from '../../utils/flockMath';
+import {
+  exportReportCsv,
+  exportReportExcel,
+  exportReportPdf,
+  type ReportExportContext,
+  type ReportTab,
+} from '../../utils/reportExports';
+import { EggsCharts, FeedCharts, MortalityCharts } from './ReportCharts';
 
-type ReportTab = 'eggs' | 'feed' | 'mortality';
 type RangePreset = 'today' | 'last_7_days' | 'this_month' | 'cumulative' | 'custom';
 
 const RANGE_PRESETS: { id: RangePreset; label: string }[] = [
@@ -60,34 +67,6 @@ function computePresetBounds(
   };
 }
 
-function escapeCsvCell(value: string | number | null | undefined): string {
-  let str = value === null || value === undefined ? '' : String(value);
-  // Neutralize spreadsheet formula injection (=, +, -, @, tab, CR) unless plain numeric
-  if (/^[=+\-@\t\r]/.test(str) && !/^-?\d+(\.\d+)?$/.test(str)) {
-    str = `'${str}`;
-  }
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-function downloadCsv(filename: string, headers: string[], rows: (string | number | null | undefined)[][]) {
-  const lines = [
-    headers.map(escapeCsvCell).join(','),
-    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
-  ];
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
 export function ReportsPage() {
   const { isOwner } = useAuth();
   const today = useMemo(() => getTodayIsoDate(), []);
@@ -110,6 +89,8 @@ export function ReportsPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<'csv' | 'xlsx' | 'pdf' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const loadReports = useCallback(async () => {
     if (!isOwner) return;
@@ -229,119 +210,123 @@ export function ReportsPage() {
     return <OwnerOnlyNotice moduleName="Reports & Analytics" />;
   }
 
+  const buildExportContext = (): ReportExportContext => {
+    const bounds = computePresetBounds(rangePreset, customStart, customEnd);
+    const rangeLabel = RANGE_PRESETS.find((p) => p.id === rangePreset)?.label ?? 'Custom';
+    const houseLabel =
+      selectedHouseId === 'all'
+        ? 'All Houses'
+        : houses.find((h) => String(h.id) === selectedHouseId)?.houseName ?? 'Selected House';
+    return {
+      rangeLabel,
+      startDateLabel: bounds.startDate ?? 'All-Time',
+      endDateLabel: bounds.endDate ?? today,
+      houseLabel,
+      eggRecords,
+      eggSales,
+      eggSalesSummary,
+      feedReportRows,
+      feedConsumption,
+      mortalityRecords,
+      batchMap,
+    };
+  };
+
   const handleExportCsv = () => {
-    const dateStamp = getTodayIsoDate();
-    if (activeTab === 'eggs') {
-      downloadCsv(
-        `aman-agrovet-eggs-report-${dateStamp}.csv`,
-        [
-          'Date',
-          'House',
-          'Batch',
-          'Hatching (HE)',
-          'Commercial',
-          'Jumbo',
-          'Crack',
-          'Kacha',
-          'Total Eggs',
-          'HD %',
-          'HE %',
-        ],
-        eggRecords.map((r) => [
-          r.collectionDate,
-          r.houseName,
-          r.batchCode,
-          r.hatchingEggs,
-          r.commercialEggs,
-          r.jumboEggs,
-          r.crackEggs,
-          r.kachaEggs,
-          r.totalEggs,
-          formatPercent(r.totalEggs, r.openingLiveFemales),
-          formatPercent(r.hatchingEggs, r.totalEggs),
-        ]),
-      );
-      return;
+    setExportError(null);
+    try {
+      exportReportCsv(activeTab, buildExportContext());
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to export CSV');
     }
+  };
 
-    if (activeTab === 'feed') {
-      downloadCsv(
-        `aman-agrovet-feed-report-${dateStamp}.csv`,
-        [
-          'House',
-          'Bird Sex',
-          'Feed Received (kg)',
-          'Feed Given (kg)',
-          'Remaining Stock (kg)',
-          'Avg g/bird',
-        ],
-        feedReportRows.map((r) => [
-          r.houseName,
-          r.birdSex === 'female' ? 'Female' : 'Male',
-          r.feedReceivedKg.toFixed(2),
-          r.feedGivenKg.toFixed(2),
-          r.remainingStockKg.toFixed(2),
-          r.gramsPerBird.toFixed(2),
-        ]),
-      );
-      return;
+  const handleExportExcel = async () => {
+    setExportError(null);
+    setExporting('xlsx');
+    try {
+      await exportReportExcel(buildExportContext());
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to export Excel workbook');
+    } finally {
+      setExporting(null);
     }
+  };
 
-    downloadCsv(
-      `aman-agrovet-mortality-report-${dateStamp}.csv`,
-      [
-        'Date',
-        'House',
-        'Batch',
-        'Female Mortality',
-        'Female Culls',
-        'Male Mortality',
-        'Male Culls',
-        'Total Depletion',
-        'Depletion %',
-      ],
-      mortalityRecords.map((r) => {
-        const batch = batchMap.get(r.batchId);
-        const totalInitial = batch ? batch.initialFemales + batch.initialMales : 0;
-        const totalDepletion = r.totalFemaleDepletion + r.totalMaleDepletion;
-        return [
-          r.mortalityDate,
-          r.houseName,
-          r.batchCode,
-          r.femaleMortality,
-          r.femaleCulls,
-          r.maleMortality,
-          r.maleCulls,
-          totalDepletion,
-          formatPercent(totalDepletion, totalInitial),
-        ];
-      }),
-    );
+  const handleExportPdf = async () => {
+    setExportError(null);
+    setExporting('pdf');
+    try {
+      await exportReportPdf(activeTab, buildExportContext());
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Failed to export PDF');
+    } finally {
+      setExporting(null);
+    }
   };
 
   return (
     <div className="space-y-6">
-      {/* Header + Export CSV */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      {/* Header + Export Controls (CSV, Excel, PDF) */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-foreground sm:text-2xl">
             Reports &amp; Analytics
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Owner reports for Eggs, HE Dispatches, Feed Balance (kg), and Mortality &amp; Culls
+            Interactive charts and downloadable reports for Eggs, HE Dispatches, Feed (kg), and Mortality &amp; Culls
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          disabled={loading}
-          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:opacity-50"
-        >
-          <Download className="h-4 w-4" aria-hidden="true" />
-          Export CSV ({activeTab === 'eggs' ? 'Eggs' : activeTab === 'feed' ? 'Feed' : 'Mortality'})
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={loading || exporting !== null}
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-background disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportExcel()}
+            disabled={loading || exporting !== null}
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-primary/40 bg-surface px-3.5 py-2 text-xs font-semibold text-primary transition-colors hover:bg-primary/5 disabled:opacity-50"
+          >
+            {exporting === 'xlsx' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{exporting === 'xlsx' ? 'Generating...' : 'Excel (.xlsx)'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportPdf()}
+            disabled={loading || exporting !== null}
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:opacity-50"
+          >
+            {exporting === 'pdf' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{exporting === 'pdf' ? 'Generating...' : 'PDF'}</span>
+          </button>
+        </div>
       </div>
+
+      {exportError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-status-alert/40 bg-surface px-4 py-3 text-xs font-medium text-status-alert"
+        >
+          {exportError}
+        </div>
+      )}
 
       {/* Filters: Date Presets + Custom Range + House */}
       <div className="space-y-3 rounded-xl border border-border bg-surface p-4 shadow-sm">
@@ -448,6 +433,8 @@ export function ReportsPage() {
           {/* TAB 1: EGGS & HE DISPATCHES */}
           {activeTab === 'eggs' && (
             <div className="space-y-6">
+              <EggsCharts records={eggRecords} />
+
               <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5">
                   <h2 className="font-display text-sm font-bold text-foreground">
@@ -620,6 +607,8 @@ export function ReportsPage() {
           {/* TAB 2: FEED */}
           {activeTab === 'feed' && (
             <div className="space-y-6">
+              <FeedCharts summaryRows={feedReportRows} consumptionRecords={feedConsumption} />
+
               <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
                 <div className="border-b border-border px-5 py-3.5">
                   <h2 className="font-display text-sm font-bold text-foreground">
@@ -740,7 +729,10 @@ export function ReportsPage() {
 
           {/* TAB 3: MORTALITY & CULLS */}
           {activeTab === 'mortality' && (
-            <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
+            <div className="space-y-6">
+              <MortalityCharts records={mortalityRecords} batchMap={batchMap} />
+
+              <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5">
                 <h2 className="font-display text-sm font-bold text-foreground">
                   Mortality &amp; Culls Report
@@ -822,6 +814,7 @@ export function ReportsPage() {
                 </table>
               </div>
             </section>
+            </div>
           )}
         </>
       )}
