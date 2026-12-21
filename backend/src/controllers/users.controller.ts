@@ -1,10 +1,20 @@
 import { asc, eq } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
-import { employees, users } from '../db/schema/index.js';
+import { employees, houses, users } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
 import { hashPasscode } from '../utils/passcode.js';
+
+function parseOptionalHouseId(raw: unknown): number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === '') return null;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new HttpError(400, 'defaultHouseId must be a valid positive house ID or null.');
+  }
+  return parsed;
+}
 
 export async function listUsers(_req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -14,11 +24,14 @@ export async function listUsers(_req: Request, res: Response, next: NextFunction
         username: users.username,
         fullName: users.fullName,
         role: users.role,
+        defaultHouseId: users.defaultHouseId,
+        defaultHouseName: houses.houseName,
         isActive: users.isActive,
         createdAt: users.createdAt,
         updatedAt: users.updatedAt,
       })
       .from(users)
+      .leftJoin(houses, eq(users.defaultHouseId, houses.id))
       .orderBy(asc(users.id));
 
     res.status(200).json({ users: rows });
@@ -35,6 +48,7 @@ export async function createUser(req: Request, res: Response, next: NextFunction
     const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
     const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
     const role = req.body?.role === 'owner' ? 'owner' : req.body?.role === 'manager' ? 'manager' : null;
+    const defaultHouseId = parseOptionalHouseId(req.body?.defaultHouseId) ?? null;
     const addToEmployeeRoster = Boolean(req.body?.addToEmployeeRoster);
     const designation =
       typeof req.body?.designation === 'string' && req.body.designation.trim()
@@ -59,6 +73,17 @@ export async function createUser(req: Request, res: Response, next: NextFunction
     const passcodeHash = hashPasscode(passcode);
 
     const created = await db.transaction(async (tx) => {
+      if (defaultHouseId !== null) {
+        const [house] = await tx
+          .select({ id: houses.id })
+          .from(houses)
+          .where(eq(houses.id, defaultHouseId))
+          .limit(1);
+        if (!house) {
+          throw new HttpError(404, 'Selected default house not found.');
+        }
+      }
+
       const [row] = await tx
         .insert(users)
         .values({
@@ -66,6 +91,7 @@ export async function createUser(req: Request, res: Response, next: NextFunction
           fullName,
           passcodeHash,
           role,
+          defaultHouseId,
           isActive: true,
         })
         .returning({
@@ -73,6 +99,7 @@ export async function createUser(req: Request, res: Response, next: NextFunction
           username: users.username,
           fullName: users.fullName,
           role: users.role,
+          defaultHouseId: users.defaultHouseId,
           isActive: users.isActive,
           createdAt: users.createdAt,
           updatedAt: users.updatedAt,
@@ -89,6 +116,7 @@ export async function createUser(req: Request, res: Response, next: NextFunction
           username: row.username,
           fullName: row.fullName,
           role: row.role,
+          defaultHouseId: row.defaultHouseId,
           isActive: row.isActive,
         },
       });
@@ -156,6 +184,7 @@ export async function updateUser(req: Request, res: Response, next: NextFunction
       typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : undefined;
     const role =
       req.body?.role === 'owner' || req.body?.role === 'manager' ? req.body.role : undefined;
+    const defaultHouseId = parseOptionalHouseId(req.body?.defaultHouseId);
     const isActive = typeof req.body?.isActive === 'boolean' ? req.body.isActive : undefined;
     const newPasscode =
       typeof req.body?.passcode === 'string' && req.body.passcode.length > 0
@@ -176,11 +205,23 @@ export async function updateUser(req: Request, res: Response, next: NextFunction
         throw new HttpError(404, 'User not found.');
       }
 
+      if (defaultHouseId !== undefined && defaultHouseId !== null) {
+        const [house] = await tx
+          .select({ id: houses.id })
+          .from(houses)
+          .where(eq(houses.id, defaultHouseId))
+          .limit(1);
+        if (!house) {
+          throw new HttpError(404, 'Selected default house not found.');
+        }
+      }
+
       const [row] = await tx
         .update(users)
         .set({
           ...(fullName ? { fullName } : {}),
           ...(role ? { role } : {}),
+          ...(defaultHouseId !== undefined ? { defaultHouseId } : {}),
           ...(isActive !== undefined ? { isActive } : {}),
           ...(newPasscode ? { passcodeHash: hashPasscode(newPasscode) } : {}),
           updatedAt: new Date(),
@@ -191,6 +232,7 @@ export async function updateUser(req: Request, res: Response, next: NextFunction
           username: users.username,
           fullName: users.fullName,
           role: users.role,
+          defaultHouseId: users.defaultHouseId,
           isActive: users.isActive,
           createdAt: users.createdAt,
           updatedAt: users.updatedAt,
@@ -209,11 +251,13 @@ export async function updateUser(req: Request, res: Response, next: NextFunction
         previousValues: {
           fullName: existing.fullName,
           role: existing.role,
+          defaultHouseId: existing.defaultHouseId,
           isActive: existing.isActive,
         },
         updatedValues: {
           fullName: row.fullName,
           role: row.role,
+          defaultHouseId: row.defaultHouseId,
           isActive: row.isActive,
           passcodeReset: Boolean(newPasscode),
         },

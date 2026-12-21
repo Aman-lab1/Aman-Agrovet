@@ -10,6 +10,73 @@ import {
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
 
+function parseNonNegativeInt(raw: unknown, fieldName: string, defaultValue?: number): number {
+  if (raw === undefined || raw === null || raw === '') {
+    if (defaultValue !== undefined) return defaultValue;
+    throw new HttpError(400, `${fieldName} is required and must be a non-negative integer.`);
+  }
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 0) {
+    throw new HttpError(400, `${fieldName} must be a non-negative integer.`);
+  }
+  return num;
+}
+
+function parseEggInputs(body: Record<string, unknown> | undefined) {
+  const hatchingEggs = parseNonNegativeInt(body?.hatchingEggs, 'hatchingEggs');
+  const commercialEggs = parseNonNegativeInt(body?.commercialEggs, 'commercialEggs');
+  const jumboEggs = parseNonNegativeInt(body?.jumboEggs, 'jumboEggs', 0);
+
+  // Backwards-compatible fallback: if legacy client sends rejectEggs without crackEggs/kachaEggs
+  const hasCrackOrKacha =
+    body?.crackEggs !== undefined || body?.kachaEggs !== undefined;
+  const crackEggs = hasCrackOrKacha
+    ? parseNonNegativeInt(body?.crackEggs, 'crackEggs', 0)
+    : parseNonNegativeInt(body?.rejectEggs, 'rejectEggs', 0);
+  const kachaEggs = hasCrackOrKacha
+    ? parseNonNegativeInt(body?.kachaEggs, 'kachaEggs', 0)
+    : 0;
+
+  const rejectTotal = crackEggs + kachaEggs;
+  const commercialDisplay = commercialEggs + jumboEggs;
+  const totalEggs = hatchingEggs + commercialEggs + jumboEggs + crackEggs + kachaEggs;
+
+  return {
+    hatchingEggs,
+    commercialEggs,
+    jumboEggs,
+    crackEggs,
+    kachaEggs,
+    rejectEggs: rejectTotal,
+    rejectTotal,
+    commercialDisplay,
+    totalEggs,
+  };
+}
+
+function computeDerivedEggFields<
+  T extends {
+    hatchingEggs: number;
+    commercialEggs: number;
+    jumboEggs: number;
+    crackEggs: number;
+    kachaEggs: number;
+    rejectEggs: number;
+  },
+>(row: T) {
+  const rejectTotal = row.crackEggs + row.kachaEggs;
+  const commercialDisplay = row.commercialEggs + row.jumboEggs;
+  const totalEggs =
+    row.hatchingEggs + row.commercialEggs + row.jumboEggs + row.crackEggs + row.kachaEggs;
+  return {
+    ...row,
+    rejectEggs: rejectTotal,
+    rejectTotal,
+    commercialDisplay,
+    totalEggs,
+  };
+}
+
 export async function listEggProduction(
   req: Request,
   res: Response,
@@ -52,6 +119,9 @@ export async function listEggProduction(
         collectionDate: eggProductionRecords.collectionDate,
         hatchingEggs: eggProductionRecords.hatchingEggs,
         commercialEggs: eggProductionRecords.commercialEggs,
+        jumboEggs: eggProductionRecords.jumboEggs,
+        crackEggs: eggProductionRecords.crackEggs,
+        kachaEggs: eggProductionRecords.kachaEggs,
         rejectEggs: eggProductionRecords.rejectEggs,
         notes: eggProductionRecords.notes,
         version: eggProductionRecords.version,
@@ -64,22 +134,23 @@ export async function listEggProduction(
       .where(and(...conditions))
       .orderBy(desc(eggProductionRecords.collectionDate), desc(eggProductionRecords.id));
 
-    // Compute openingLiveFemales strictly before collectionDate for accurate HDEP %
+    // Compute openingLiveFemales strictly before collectionDate (subtracting both mortality & culls)
     const allMortality = await db
       .select({
         batchId: mortalityRecords.batchId,
         mortalityDate: mortalityRecords.mortalityDate,
         femalesCount: mortalityRecords.femalesCount,
+        femaleCulls: mortalityRecords.femaleCulls,
       })
       .from(mortalityRecords);
 
     const records = rows.map((row) => {
-      const deathsBeforeDate = allMortality
+      const depletionBeforeDate = allMortality
         .filter((m) => m.batchId === row.batchId && m.mortalityDate < row.collectionDate)
-        .reduce((acc, m) => acc + m.femalesCount, 0);
-      const openingLiveFemales = Math.max(0, row.initialFemales - deathsBeforeDate);
+        .reduce((acc, m) => acc + m.femalesCount + m.femaleCulls, 0);
+      const openingLiveFemales = Math.max(0, row.initialFemales - depletionBeforeDate);
       return {
-        ...row,
+        ...computeDerivedEggFields(row),
         openingLiveFemales,
       };
     });
@@ -100,9 +171,6 @@ export async function createEggProduction(
     const batchId = Number(req.body?.batchId);
     const collectionDate =
       typeof req.body?.collectionDate === 'string' ? req.body.collectionDate.trim() : '';
-    const hatchingEggs = Number(req.body?.hatchingEggs);
-    const commercialEggs = Number(req.body?.commercialEggs);
-    const rejectEggs = Number(req.body?.rejectEggs);
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
@@ -111,16 +179,8 @@ export async function createEggProduction(
     if (!collectionDate) {
       throw new HttpError(400, 'Collection date is required.');
     }
-    if (
-      !Number.isInteger(hatchingEggs) ||
-      hatchingEggs < 0 ||
-      !Number.isInteger(commercialEggs) ||
-      commercialEggs < 0 ||
-      !Number.isInteger(rejectEggs) ||
-      rejectEggs < 0
-    ) {
-      throw new HttpError(400, 'Egg counts must be non-negative integers.');
-    }
+
+    const eggs = parseEggInputs(req.body);
 
     const created = await db.transaction(async (tx) => {
       const [batch] = await tx
@@ -145,9 +205,12 @@ export async function createEggProduction(
           houseId: batch.houseId,
           batchId: batch.id,
           collectionDate,
-          hatchingEggs,
-          commercialEggs,
-          rejectEggs,
+          hatchingEggs: eggs.hatchingEggs,
+          commercialEggs: eggs.commercialEggs,
+          jumboEggs: eggs.jumboEggs,
+          crackEggs: eggs.crackEggs,
+          kachaEggs: eggs.kachaEggs,
+          rejectEggs: eggs.rejectTotal,
           notes,
           isDeleted: false,
           createdBy: actor.id,
@@ -161,19 +224,24 @@ export async function createEggProduction(
         action: 'CREATE',
         entityType: 'egg_production',
         entityId: row.id,
-        summaryText: `${actor.fullName} logged Egg Production (${collectionDate}) for ${batch.houseName} · ${batch.batchCode}: ${hatchingEggs} Hatching, ${commercialEggs} Commercial, ${rejectEggs} Reject`,
+        summaryText: `${actor.fullName} logged Egg Production (${collectionDate}) for ${batch.houseName} · ${batch.batchCode}: ${eggs.hatchingEggs} HE, ${eggs.commercialEggs} Comm, ${eggs.jumboEggs} Jumbo, ${eggs.crackEggs} Crack, ${eggs.kachaEggs} Kacha (Total ${eggs.totalEggs})`,
         previousValues: null,
         updatedValues: {
           house: batch.houseName,
           batch: batch.batchCode,
           date: collectionDate,
-          hatchingEggs,
-          commercialEggs,
-          rejectEggs,
+          hatchingEggs: eggs.hatchingEggs,
+          commercialEggs: eggs.commercialEggs,
+          jumboEggs: eggs.jumboEggs,
+          crackEggs: eggs.crackEggs,
+          kachaEggs: eggs.kachaEggs,
+          commercialDisplay: eggs.commercialDisplay,
+          rejectTotal: eggs.rejectTotal,
+          totalEggs: eggs.totalEggs,
         },
       });
 
-      return row;
+      return computeDerivedEggFields(row);
     });
 
     res.status(201).json({ record: created });
@@ -191,9 +259,6 @@ export async function updateEggProduction(
     const actor = req.user!;
     const id = Number(req.params.id);
     const version = Number(req.body?.version);
-    const hatchingEggs = Number(req.body?.hatchingEggs);
-    const commercialEggs = Number(req.body?.commercialEggs);
-    const rejectEggs = Number(req.body?.rejectEggs);
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
 
@@ -206,16 +271,8 @@ export async function updateEggProduction(
     if (!reason) {
       throw new HttpError(400, 'Correction reason is required when editing egg production.');
     }
-    if (
-      !Number.isInteger(hatchingEggs) ||
-      hatchingEggs < 0 ||
-      !Number.isInteger(commercialEggs) ||
-      commercialEggs < 0 ||
-      !Number.isInteger(rejectEggs) ||
-      rejectEggs < 0
-    ) {
-      throw new HttpError(400, 'Egg counts must be non-negative integers.');
-    }
+
+    const eggs = parseEggInputs(req.body);
 
     const updated = await db.transaction(async (tx) => {
       const [existing] = await tx
@@ -238,9 +295,12 @@ export async function updateEggProduction(
       const [row] = await tx
         .update(eggProductionRecords)
         .set({
-          hatchingEggs,
-          commercialEggs,
-          rejectEggs,
+          hatchingEggs: eggs.hatchingEggs,
+          commercialEggs: eggs.commercialEggs,
+          jumboEggs: eggs.jumboEggs,
+          crackEggs: eggs.crackEggs,
+          kachaEggs: eggs.kachaEggs,
+          rejectEggs: eggs.rejectTotal,
           notes,
           updatedBy: actor.id,
           version: existing.version + 1,
@@ -268,17 +328,24 @@ export async function updateEggProduction(
         previousValues: {
           hatchingEggs: existing.hatchingEggs,
           commercialEggs: existing.commercialEggs,
-          rejectEggs: existing.rejectEggs,
+          jumboEggs: existing.jumboEggs,
+          crackEggs: existing.crackEggs,
+          kachaEggs: existing.kachaEggs,
         },
         updatedValues: {
           hatchingEggs: row.hatchingEggs,
           commercialEggs: row.commercialEggs,
-          rejectEggs: row.rejectEggs,
+          jumboEggs: row.jumboEggs,
+          crackEggs: row.crackEggs,
+          kachaEggs: row.kachaEggs,
+          commercialDisplay: eggs.commercialDisplay,
+          rejectTotal: eggs.rejectTotal,
+          totalEggs: eggs.totalEggs,
         },
         reason,
       });
 
-      return row;
+      return computeDerivedEggFields(row);
     });
 
     res.status(200).json({ record: updated });
@@ -356,7 +423,9 @@ export async function voidEggProduction(
         previousValues: {
           hatchingEggs: existing.hatchingEggs,
           commercialEggs: existing.commercialEggs,
-          rejectEggs: existing.rejectEggs,
+          jumboEggs: existing.jumboEggs,
+          crackEggs: existing.crackEggs,
+          kachaEggs: existing.kachaEggs,
           status: 'Active',
         },
         updatedValues: {
@@ -365,7 +434,7 @@ export async function voidEggProduction(
         reason,
       });
 
-      return row;
+      return computeDerivedEggFields(row);
     });
 
     res.status(200).json({ record: voided });

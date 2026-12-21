@@ -27,6 +27,7 @@ export async function login(req: Request, res: Response): Promise<void> {
       fullName: users.fullName,
       passcodeHash: users.passcodeHash,
       role: users.role,
+      defaultHouseId: users.defaultHouseId,
       isActive: users.isActive,
     })
     .from(users)
@@ -66,6 +67,7 @@ export async function login(req: Request, res: Response): Promise<void> {
       username: user.username,
       fullName: user.fullName,
       role: user.role,
+      defaultHouseId: user.defaultHouseId,
     },
   });
 }

@@ -57,6 +57,7 @@ export async function requireAuth(
         username: users.username,
         fullName: users.fullName,
         role: users.role,
+        defaultHouseId: users.defaultHouseId,
         isActive: users.isActive,
       })
       .from(users)
@@ -78,6 +79,7 @@ export async function requireAuth(
       username: dbUser.username,
       fullName: dbUser.fullName,
       role: dbUser.role,
+      defaultHouseId: dbUser.defaultHouseId,
     };
 
     next();

@@ -5,6 +5,7 @@ export interface AuthUserProfile {
   username: string;
   fullName: string;
   role: UserRole;
+  defaultHouseId: number | null;
 }
 
 export interface HealthCheckResponse {

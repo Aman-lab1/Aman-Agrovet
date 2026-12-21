@@ -5,6 +5,34 @@ import { flockBatches, houses, mortalityRecords } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
 
+function parseNonNegativeInt(raw: unknown, fieldName: string, defaultValue = 0): number {
+  if (raw === undefined || raw === null || raw === '') {
+    return defaultValue;
+  }
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 0) {
+    throw new HttpError(400, `${fieldName} must be an integer >= 0.`);
+  }
+  return num;
+}
+
+function formatMortalityRow<
+  T extends {
+    femalesCount: number;
+    malesCount: number;
+    femaleCulls: number;
+    maleCulls: number;
+  },
+>(row: T) {
+  return {
+    ...row,
+    femaleMortality: row.femalesCount,
+    maleMortality: row.malesCount,
+    totalFemaleDepletion: row.femalesCount + row.femaleCulls,
+    totalMaleDepletion: row.malesCount + row.maleCulls,
+  };
+}
+
 export async function listMortality(
   req: Request,
   res: Response,
@@ -46,6 +74,8 @@ export async function listMortality(
         mortalityDate: mortalityRecords.mortalityDate,
         femalesCount: mortalityRecords.femalesCount,
         malesCount: mortalityRecords.malesCount,
+        femaleCulls: mortalityRecords.femaleCulls,
+        maleCulls: mortalityRecords.maleCulls,
         reasonCategory: mortalityRecords.reasonCategory,
         notes: mortalityRecords.notes,
         version: mortalityRecords.version,
@@ -58,7 +88,7 @@ export async function listMortality(
       .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(mortalityRecords.mortalityDate), desc(mortalityRecords.id));
 
-    res.status(200).json({ records: rows });
+    res.status(200).json({ records: rows.map(formatMortalityRow) });
   } catch (err) {
     next(err);
   }
@@ -74,28 +104,32 @@ export async function createMortality(
     const batchId = Number(req.body?.batchId);
     const mortalityDate =
       typeof req.body?.mortalityDate === 'string' ? req.body.mortalityDate.trim() : '';
-    const femalesCount = Number(req.body?.femalesCount);
-    const malesCount = Number(req.body?.malesCount);
+    const femaleMortality = parseNonNegativeInt(
+      req.body?.femaleMortality ?? req.body?.femalesCount,
+      'femaleMortality',
+      0,
+    );
+    const maleMortality = parseNonNegativeInt(
+      req.body?.maleMortality ?? req.body?.malesCount,
+      'maleMortality',
+      0,
+    );
+    const femaleCulls = parseNonNegativeInt(req.body?.femaleCulls, 'femaleCulls', 0);
+    const maleCulls = parseNonNegativeInt(req.body?.maleCulls, 'maleCulls', 0);
     const reasonCategory =
-      typeof req.body?.reasonCategory === 'string' ? req.body.reasonCategory.trim() : '';
+      typeof req.body?.reasonCategory === 'string' && req.body.reasonCategory.trim()
+        ? req.body.reasonCategory.trim()
+        : 'General';
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
       throw new HttpError(400, 'Valid flock batch is required.');
     }
-    if (!mortalityDate || !reasonCategory) {
-      throw new HttpError(400, 'Mortality date and reason category are required.');
+    if (!mortalityDate) {
+      throw new HttpError(400, 'Mortality date is required.');
     }
-    if (
-      !Number.isInteger(femalesCount) ||
-      femalesCount < 0 ||
-      !Number.isInteger(malesCount) ||
-      malesCount < 0
-    ) {
-      throw new HttpError(400, 'Female and Male mortality counts must be integers >= 0.');
-    }
-    if (femalesCount === 0 && malesCount === 0) {
-      throw new HttpError(400, 'Enter at least 1 Female or Male mortality count.');
+    if (femaleMortality + femaleCulls + maleMortality + maleCulls === 0) {
+      throw new HttpError(400, 'Enter at least 1 Female or Male mortality or cull count.');
     }
 
     const created = await db.transaction(async (tx) => {
@@ -119,25 +153,27 @@ export async function createMortality(
 
       const [totals] = await tx
         .select({
-          totalFemales: sql<number>`COALESCE(SUM(${mortalityRecords.femalesCount}), 0)::int`,
-          totalMales: sql<number>`COALESCE(SUM(${mortalityRecords.malesCount}), 0)::int`,
+          totalFemaleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.femalesCount} + ${mortalityRecords.femaleCulls}), 0)::int`,
+          totalMaleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.malesCount} + ${mortalityRecords.maleCulls}), 0)::int`,
         })
         .from(mortalityRecords)
         .where(eq(mortalityRecords.batchId, batchId));
 
-      const existingFemales = Number(totals?.totalFemales ?? 0);
-      const existingMales = Number(totals?.totalMales ?? 0);
+      const existingFemaleDepletion = Number(totals?.totalFemaleDepletion ?? 0);
+      const existingMaleDepletion = Number(totals?.totalMaleDepletion ?? 0);
+      const nextFemaleDepletion = existingFemaleDepletion + femaleMortality + femaleCulls;
+      const nextMaleDepletion = existingMaleDepletion + maleMortality + maleCulls;
 
-      if (existingFemales + femalesCount > batch.initialFemales) {
+      if (nextFemaleDepletion > batch.initialFemales) {
         throw new HttpError(
           400,
-          `Cumulative Female mortality (${existingFemales + femalesCount}) cannot exceed initial Female count (${batch.initialFemales}).`,
+          `Cumulative Female depletion (mortality + culls = ${nextFemaleDepletion}) cannot exceed initial Female count (${batch.initialFemales}).`,
         );
       }
-      if (existingMales + malesCount > batch.initialMales) {
+      if (nextMaleDepletion > batch.initialMales) {
         throw new HttpError(
           400,
-          `Cumulative Male mortality (${existingMales + malesCount}) cannot exceed initial Male count (${batch.initialMales}).`,
+          `Cumulative Male depletion (mortality + culls = ${nextMaleDepletion}) cannot exceed initial Male count (${batch.initialMales}).`,
         );
       }
 
@@ -147,8 +183,10 @@ export async function createMortality(
           houseId: batch.houseId,
           batchId: batch.id,
           mortalityDate,
-          femalesCount,
-          malesCount,
+          femalesCount: femaleMortality,
+          malesCount: maleMortality,
+          femaleCulls,
+          maleCulls,
           reasonCategory,
           notes,
           createdBy: actor.id,
@@ -162,19 +200,21 @@ export async function createMortality(
         action: 'CREATE',
         entityType: 'mortality',
         entityId: row.id,
-        summaryText: `${actor.fullName} logged Mortality (${mortalityDate}) for ${batch.houseName} · ${batch.batchCode}: ${femalesCount} Female, ${malesCount} Male (${reasonCategory})`,
+        summaryText: `${actor.fullName} logged Mortality & Culls (${mortalityDate}) for ${batch.houseName} · ${batch.batchCode}: F Mort ${femaleMortality}, F Cull ${femaleCulls}, M Mort ${maleMortality}, M Cull ${maleCulls} (${reasonCategory})`,
         previousValues: null,
         updatedValues: {
           house: batch.houseName,
           batch: batch.batchCode,
           date: mortalityDate,
-          femalesCount,
-          malesCount,
+          femaleMortality,
+          femaleCulls,
+          maleMortality,
+          maleCulls,
           reasonCategory,
         },
       });
 
-      return row;
+      return formatMortalityRow(row);
     });
 
     res.status(201).json({ record: created });
@@ -192,10 +232,22 @@ export async function updateMortality(
     const actor = req.user!;
     const id = Number(req.params.id);
     const version = Number(req.body?.version);
-    const femalesCount = Number(req.body?.femalesCount);
-    const malesCount = Number(req.body?.malesCount);
+    const femaleMortality = parseNonNegativeInt(
+      req.body?.femaleMortality ?? req.body?.femalesCount,
+      'femaleMortality',
+      0,
+    );
+    const maleMortality = parseNonNegativeInt(
+      req.body?.maleMortality ?? req.body?.malesCount,
+      'maleMortality',
+      0,
+    );
+    const femaleCulls = parseNonNegativeInt(req.body?.femaleCulls, 'femaleCulls', 0);
+    const maleCulls = parseNonNegativeInt(req.body?.maleCulls, 'maleCulls', 0);
     const reasonCategory =
-      typeof req.body?.reasonCategory === 'string' ? req.body.reasonCategory.trim() : '';
+      typeof req.body?.reasonCategory === 'string' && req.body.reasonCategory.trim()
+        ? req.body.reasonCategory.trim()
+        : 'General';
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
 
@@ -205,16 +257,8 @@ export async function updateMortality(
     if (!Number.isInteger(version) || version < 1) {
       throw new HttpError(400, 'Valid record version is required.');
     }
-    if (!reasonCategory || !reason) {
-      throw new HttpError(400, 'Reason category and correction reason are required.');
-    }
-    if (
-      !Number.isInteger(femalesCount) ||
-      femalesCount < 0 ||
-      !Number.isInteger(malesCount) ||
-      malesCount < 0
-    ) {
-      throw new HttpError(400, 'Female and Male mortality counts must be integers >= 0.');
+    if (!reason) {
+      throw new HttpError(400, 'Correction reason is required.');
     }
 
     const updated = await db.transaction(async (tx) => {
@@ -246,8 +290,8 @@ export async function updateMortality(
 
       const [otherTotals] = await tx
         .select({
-          totalFemales: sql<number>`COALESCE(SUM(${mortalityRecords.femalesCount}), 0)::int`,
-          totalMales: sql<number>`COALESCE(SUM(${mortalityRecords.malesCount}), 0)::int`,
+          totalFemaleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.femalesCount} + ${mortalityRecords.femaleCulls}), 0)::int`,
+          totalMaleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.malesCount} + ${mortalityRecords.maleCulls}), 0)::int`,
         })
         .from(mortalityRecords)
         .where(
@@ -257,27 +301,31 @@ export async function updateMortality(
           ),
         );
 
-      const otherFemales = Number(otherTotals?.totalFemales ?? 0);
-      const otherMales = Number(otherTotals?.totalMales ?? 0);
+      const otherFemaleDepletion = Number(otherTotals?.totalFemaleDepletion ?? 0);
+      const otherMaleDepletion = Number(otherTotals?.totalMaleDepletion ?? 0);
+      const nextFemaleDepletion = otherFemaleDepletion + femaleMortality + femaleCulls;
+      const nextMaleDepletion = otherMaleDepletion + maleMortality + maleCulls;
 
-      if (otherFemales + femalesCount > batch.initialFemales) {
+      if (nextFemaleDepletion > batch.initialFemales) {
         throw new HttpError(
           400,
-          `Cumulative Female mortality (${otherFemales + femalesCount}) cannot exceed initial Female count (${batch.initialFemales}).`,
+          `Cumulative Female depletion (mortality + culls = ${nextFemaleDepletion}) cannot exceed initial Female count (${batch.initialFemales}).`,
         );
       }
-      if (otherMales + malesCount > batch.initialMales) {
+      if (nextMaleDepletion > batch.initialMales) {
         throw new HttpError(
           400,
-          `Cumulative Male mortality (${otherMales + malesCount}) cannot exceed initial Male count (${batch.initialMales}).`,
+          `Cumulative Male depletion (mortality + culls = ${nextMaleDepletion}) cannot exceed initial Male count (${batch.initialMales}).`,
         );
       }
 
       const [row] = await tx
         .update(mortalityRecords)
         .set({
-          femalesCount,
-          malesCount,
+          femalesCount: femaleMortality,
+          malesCount: maleMortality,
+          femaleCulls,
+          maleCulls,
           reasonCategory,
           notes,
           updatedBy: actor.id,
@@ -296,21 +344,25 @@ export async function updateMortality(
         action: 'UPDATE',
         entityType: 'mortality',
         entityId: row.id,
-        summaryText: `${actor.fullName} updated Mortality Log (${existing.mortalityDate}) for ${batch.houseName} · ${batch.batchCode}`,
+        summaryText: `${actor.fullName} updated Mortality & Culls Log (${existing.mortalityDate}) for ${batch.houseName} · ${batch.batchCode}`,
         previousValues: {
-          femalesCount: existing.femalesCount,
-          malesCount: existing.malesCount,
+          femaleMortality: existing.femalesCount,
+          femaleCulls: existing.femaleCulls,
+          maleMortality: existing.malesCount,
+          maleCulls: existing.maleCulls,
           reasonCategory: existing.reasonCategory,
         },
         updatedValues: {
-          femalesCount: row.femalesCount,
-          malesCount: row.malesCount,
+          femaleMortality: row.femalesCount,
+          femaleCulls: row.femaleCulls,
+          maleMortality: row.malesCount,
+          maleCulls: row.maleCulls,
           reasonCategory: row.reasonCategory,
         },
         reason,
       });
 
-      return row;
+      return formatMortalityRow(row);
     });
 
     res.status(200).json({ record: updated });

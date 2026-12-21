@@ -1,20 +1,30 @@
-import { and, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, lte, sql } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
-import { feedConsumptionRecords, flockBatches, houses } from '../db/schema/index.js';
+import {
+  feedConsumptionRecords,
+  flockBatches,
+  houses,
+  mortalityRecords,
+} from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
 
-function normalizeQuantity(value: unknown): string {
+function normalizeQuantityKg(value: unknown): string {
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num) || num <= 0) {
-    throw new HttpError(400, 'Feed quantity must be greater than 0.');
+    throw new HttpError(400, 'Feed quantity (kg) must be greater than 0.');
   }
   return num.toFixed(2);
 }
 
 function parseBirdSex(value: unknown): 'female' | 'male' | null {
   return value === 'female' ? 'female' : value === 'male' ? 'male' : null;
+}
+
+function computeGramsPerBird(feedGivenKg: number, openingLiveBirds: number): number {
+  if (openingLiveBirds <= 0) return 0;
+  return Number(((feedGivenKg * 1000) / openingLiveBirds).toFixed(2));
 }
 
 export async function listFeedConsumption(
@@ -59,9 +69,12 @@ export async function listFeedConsumption(
         houseName: houses.houseName,
         batchId: feedConsumptionRecords.batchId,
         batchCode: flockBatches.batchCode,
+        initialFemales: flockBatches.initialFemales,
+        initialMales: flockBatches.initialMales,
         feedDate: feedConsumptionRecords.feedDate,
         birdSex: feedConsumptionRecords.birdSex,
         feedType: feedConsumptionRecords.feedType,
+        quantityKg: feedConsumptionRecords.quantityKg,
         quantity: feedConsumptionRecords.quantity,
         unit: feedConsumptionRecords.unit,
         notes: feedConsumptionRecords.notes,
@@ -75,23 +88,65 @@ export async function listFeedConsumption(
       .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(feedConsumptionRecords.feedDate), desc(feedConsumptionRecords.id));
 
-    // Strict unit isolation: bags and kg are summed separately, never combined
-    let totalBagsCents = 0;
+    // Fetch mortality & culls for openingLiveBirds strictly before feedDate
+    const allMortality = await db
+      .select({
+        batchId: mortalityRecords.batchId,
+        mortalityDate: mortalityRecords.mortalityDate,
+        femalesCount: mortalityRecords.femalesCount,
+        femaleCulls: mortalityRecords.femaleCulls,
+        malesCount: mortalityRecords.malesCount,
+        maleCulls: mortalityRecords.maleCulls,
+      })
+      .from(mortalityRecords);
+
     let totalKgCents = 0;
-    for (const row of rows) {
-      const scaled = Math.round(Number(row.quantity) * 100);
-      if (row.unit === 'bags') {
-        totalBagsCents += scaled;
-      } else {
-        totalKgCents += scaled;
-      }
-    }
+    const records = rows.map((row) => {
+      const feedGivenKg = Number(row.quantityKg);
+      totalKgCents += Math.round(feedGivenKg * 100);
+
+      const priorDepletion = allMortality
+        .filter((m) => m.batchId === row.batchId && m.mortalityDate < row.feedDate)
+        .reduce(
+          (acc, m) =>
+            acc +
+            (row.birdSex === 'female'
+              ? m.femalesCount + m.femaleCulls
+              : m.malesCount + m.maleCulls),
+          0,
+        );
+
+      const initialBirds =
+        row.birdSex === 'female' ? row.initialFemales : row.initialMales;
+      const openingLiveBirds = Math.max(0, initialBirds - priorDepletion);
+      const gramsPerBird = computeGramsPerBird(feedGivenKg, openingLiveBirds);
+
+      return {
+        id: row.id,
+        houseId: row.houseId,
+        houseName: row.houseName,
+        batchId: row.batchId,
+        batchCode: row.batchCode,
+        feedDate: row.feedDate,
+        birdSex: row.birdSex,
+        feedType: row.feedType,
+        quantityKg: row.quantityKg,
+        quantity: row.quantityKg,
+        unit: 'kg' as const,
+        openingLiveBirds,
+        gramsPerBird,
+        notes: row.notes,
+        version: row.version,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      };
+    });
 
     res.status(200).json({
-      records: rows,
+      records,
       totals: {
-        bags: (totalBagsCents / 100).toFixed(2),
         kg: (totalKgCents / 100).toFixed(2),
+        bags: '0.00',
       },
     });
   } catch (err) {
@@ -109,16 +164,18 @@ export async function createFeedConsumption(
     const batchId = Number(req.body?.batchId);
     const feedDate = typeof req.body?.feedDate === 'string' ? req.body.feedDate.trim() : '';
     const birdSex = parseBirdSex(req.body?.birdSex) ?? 'female';
-    const feedType = typeof req.body?.feedType === 'string' ? req.body.feedType.trim() : '';
-    const unit = req.body?.unit === 'bags' ? 'bags' : req.body?.unit === 'kg' ? 'kg' : null;
-    const quantity = normalizeQuantity(req.body?.quantity);
+    const feedType =
+      typeof req.body?.feedType === 'string' && req.body.feedType.trim()
+        ? req.body.feedType.trim()
+        : 'Breeder Feed';
+    const quantityKg = normalizeQuantityKg(req.body?.quantityKg ?? req.body?.quantity);
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
       throw new HttpError(400, 'Valid flock batch is required.');
     }
-    if (!feedDate || !feedType || !unit) {
-      throw new HttpError(400, 'Feed date, feed type, and unit (bags or kg) are required.');
+    if (!feedDate) {
+      throw new HttpError(400, 'Feed date is required.');
     }
 
     const created = await db.transaction(async (tx) => {
@@ -128,6 +185,8 @@ export async function createFeedConsumption(
           houseId: flockBatches.houseId,
           batchCode: flockBatches.batchCode,
           houseName: houses.houseName,
+          initialFemales: flockBatches.initialFemales,
+          initialMales: flockBatches.initialMales,
         })
         .from(flockBatches)
         .innerJoin(houses, eq(flockBatches.houseId, houses.id))
@@ -138,6 +197,25 @@ export async function createFeedConsumption(
         throw new HttpError(404, 'Selected flock batch not found.');
       }
 
+      const [prior] = await tx
+        .select({
+          femaleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.femalesCount} + ${mortalityRecords.femaleCulls}), 0)::int`,
+          maleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.malesCount} + ${mortalityRecords.maleCulls}), 0)::int`,
+        })
+        .from(mortalityRecords)
+        .where(
+          and(
+            eq(mortalityRecords.batchId, batch.id),
+            lt(mortalityRecords.mortalityDate, feedDate),
+          ),
+        );
+
+      const openingLiveBirds =
+        birdSex === 'female'
+          ? Math.max(0, batch.initialFemales - Number(prior?.femaleDepletion ?? 0))
+          : Math.max(0, batch.initialMales - Number(prior?.maleDepletion ?? 0));
+      const gramsPerBird = computeGramsPerBird(Number(quantityKg), openingLiveBirds);
+
       const [row] = await tx
         .insert(feedConsumptionRecords)
         .values({
@@ -146,8 +224,9 @@ export async function createFeedConsumption(
           feedDate,
           birdSex,
           feedType,
-          quantity,
-          unit,
+          quantity: quantityKg,
+          quantityKg,
+          unit: 'kg',
           notes,
           createdBy: actor.id,
           updatedBy: actor.id,
@@ -161,7 +240,7 @@ export async function createFeedConsumption(
         action: 'CREATE',
         entityType: 'feed_consumption',
         entityId: row.id,
-        summaryText: `${actor.fullName} logged Feed Used (${feedDate}) for ${batch.houseName} · ${batch.batchCode} (${sexLabel}): ${quantity} ${unit} (${feedType})`,
+        summaryText: `${actor.fullName} logged Feed Used (${feedDate}) for ${batch.houseName} · ${batch.batchCode} (${sexLabel}): ${quantityKg} kg (${gramsPerBird} g/bird)`,
         previousValues: null,
         updatedValues: {
           house: batch.houseName,
@@ -169,11 +248,17 @@ export async function createFeedConsumption(
           birdSex: sexLabel,
           date: feedDate,
           feedType,
-          quantity: `${quantity} ${unit}`,
+          quantityKg,
+          openingLiveBirds,
+          gramsPerBird,
         },
       });
 
-      return row;
+      return {
+        ...row,
+        openingLiveBirds,
+        gramsPerBird,
+      };
     });
 
     res.status(201).json({ record: created });
@@ -192,9 +277,11 @@ export async function updateFeedConsumption(
     const id = Number(req.params.id);
     const version = Number(req.body?.version);
     const birdSex = parseBirdSex(req.body?.birdSex);
-    const feedType = typeof req.body?.feedType === 'string' ? req.body.feedType.trim() : '';
-    const unit = req.body?.unit === 'bags' ? 'bags' : req.body?.unit === 'kg' ? 'kg' : null;
-    const quantity = normalizeQuantity(req.body?.quantity);
+    const feedType =
+      typeof req.body?.feedType === 'string' && req.body.feedType.trim()
+        ? req.body.feedType.trim()
+        : 'Breeder Feed';
+    const quantityKg = normalizeQuantityKg(req.body?.quantityKg ?? req.body?.quantity);
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
 
@@ -203,9 +290,6 @@ export async function updateFeedConsumption(
     }
     if (!Number.isInteger(version) || version < 1) {
       throw new HttpError(400, 'Valid record version is required.');
-    }
-    if (!feedType || !unit) {
-      throw new HttpError(400, 'Feed type and unit (bags or kg) are required.');
     }
     if (!reason) {
       throw new HttpError(400, 'Correction reason is required when editing feed consumption.');
@@ -223,7 +307,12 @@ export async function updateFeedConsumption(
       }
 
       const [batch] = await tx
-        .select({ batchCode: flockBatches.batchCode, houseName: houses.houseName })
+        .select({
+          batchCode: flockBatches.batchCode,
+          houseName: houses.houseName,
+          initialFemales: flockBatches.initialFemales,
+          initialMales: flockBatches.initialMales,
+        })
         .from(flockBatches)
         .innerJoin(houses, eq(flockBatches.houseId, houses.id))
         .where(eq(flockBatches.id, existing.batchId))
@@ -231,13 +320,34 @@ export async function updateFeedConsumption(
 
       const nextBirdSex = birdSex ?? existing.birdSex;
 
+      const [prior] = await tx
+        .select({
+          femaleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.femalesCount} + ${mortalityRecords.femaleCulls}), 0)::int`,
+          maleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.malesCount} + ${mortalityRecords.maleCulls}), 0)::int`,
+        })
+        .from(mortalityRecords)
+        .where(
+          and(
+            eq(mortalityRecords.batchId, existing.batchId),
+            lt(mortalityRecords.mortalityDate, existing.feedDate),
+          ),
+        );
+
+      const openingLiveBirds = batch
+        ? nextBirdSex === 'female'
+          ? Math.max(0, batch.initialFemales - Number(prior?.femaleDepletion ?? 0))
+          : Math.max(0, batch.initialMales - Number(prior?.maleDepletion ?? 0))
+        : 0;
+      const gramsPerBird = computeGramsPerBird(Number(quantityKg), openingLiveBirds);
+
       const [row] = await tx
         .update(feedConsumptionRecords)
         .set({
           birdSex: nextBirdSex,
           feedType,
-          quantity,
-          unit,
+          quantity: quantityKg,
+          quantityKg,
+          unit: 'kg',
           notes,
           updatedBy: actor.id,
           version: existing.version + 1,
@@ -261,17 +371,23 @@ export async function updateFeedConsumption(
         previousValues: {
           birdSex: existing.birdSex === 'female' ? 'Female' : 'Male',
           feedType: existing.feedType,
-          quantity: `${existing.quantity} ${existing.unit}`,
+          quantityKg: existing.quantityKg,
         },
         updatedValues: {
           birdSex: row.birdSex === 'female' ? 'Female' : 'Male',
           feedType: row.feedType,
-          quantity: `${row.quantity} ${row.unit}`,
+          quantityKg: row.quantityKg,
+          openingLiveBirds,
+          gramsPerBird,
         },
         reason,
       });
 
-      return row;
+      return {
+        ...row,
+        openingLiveBirds,
+        gramsPerBird,
+      };
     });
 
     res.status(200).json({ record: updated });

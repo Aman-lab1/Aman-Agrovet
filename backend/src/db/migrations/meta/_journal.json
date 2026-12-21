@@ -15,6 +15,13 @@
       "when": 1797841821355,
       "tag": "0001_bizarre_magus",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797870039782,
+      "tag": "0002_free_sunset_bain",
+      "breakpoints": true
     }
   ]
 }

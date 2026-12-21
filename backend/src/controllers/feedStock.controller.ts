@@ -9,10 +9,10 @@ import {
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
 
-function normalizeQuantity(value: unknown): string {
+function normalizeQuantityKg(value: unknown): string {
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num) || num <= 0) {
-    throw new HttpError(400, 'Feed stock quantity must be greater than 0.');
+    throw new HttpError(400, 'Feed stock quantity (kg) must be greater than 0.');
   }
   return num.toFixed(2);
 }
@@ -60,6 +60,7 @@ export async function listFeedStock(
         houseName: houses.houseName,
         birdSex: feedStockEntries.birdSex,
         feedType: feedStockEntries.feedType,
+        quantityKg: feedStockEntries.quantityKg,
         quantity: feedStockEntries.quantity,
         unit: feedStockEntries.unit,
         notes: feedStockEntries.notes,
@@ -72,19 +73,20 @@ export async function listFeedStock(
       .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(feedStockEntries.entryDate), desc(feedStockEntries.id));
 
-    let totalBagsCents = 0;
     let totalKgCents = 0;
     for (const row of rows) {
-      const scaled = Math.round(Number(row.quantity) * 100);
-      if (row.unit === 'bags') totalBagsCents += scaled;
-      else totalKgCents += scaled;
+      totalKgCents += Math.round(Number(row.quantityKg) * 100);
     }
 
     res.status(200).json({
-      records: rows,
+      records: rows.map((row) => ({
+        ...row,
+        quantity: row.quantityKg,
+        unit: 'kg' as const,
+      })),
       totals: {
-        bags: (totalBagsCents / 100).toFixed(2),
         kg: (totalKgCents / 100).toFixed(2),
+        bags: '0.00',
       },
     });
   } catch (err) {
@@ -102,19 +104,18 @@ export async function createFeedStock(
     const houseId = Number(req.body?.houseId);
     const entryDate = typeof req.body?.entryDate === 'string' ? req.body.entryDate.trim() : '';
     const birdSex = parseBirdSex(req.body?.birdSex);
-    const feedType = typeof req.body?.feedType === 'string' ? req.body.feedType.trim() : '';
-    const unit = req.body?.unit === 'bags' ? 'bags' : req.body?.unit === 'kg' ? 'kg' : null;
-    const quantity = normalizeQuantity(req.body?.quantity);
+    const feedType =
+      typeof req.body?.feedType === 'string' && req.body.feedType.trim()
+        ? req.body.feedType.trim()
+        : 'Breeder Feed';
+    const quantityKg = normalizeQuantityKg(req.body?.quantityKg ?? req.body?.quantity);
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
 
     if (!Number.isInteger(houseId) || houseId <= 0) {
       throw new HttpError(400, 'Valid house is required.');
     }
-    if (!entryDate || !birdSex || !feedType || !unit) {
-      throw new HttpError(
-        400,
-        'Entry date, bird sex (female or male), feed type, and unit (bags or kg) are required.',
-      );
+    if (!entryDate || !birdSex) {
+      throw new HttpError(400, 'Entry date and bird sex (female or male) are required.');
     }
 
     const created = await db.transaction(async (tx) => {
@@ -135,8 +136,9 @@ export async function createFeedStock(
           houseId: house.id,
           birdSex,
           feedType,
-          quantity,
-          unit,
+          quantity: quantityKg,
+          quantityKg,
+          unit: 'kg',
           notes,
           createdBy: actor.id,
           updatedBy: actor.id,
@@ -150,14 +152,14 @@ export async function createFeedStock(
         action: 'CREATE',
         entityType: 'feed_stock',
         entityId: row.id,
-        summaryText: `${actor.fullName} added Feed Stock (${entryDate}) for ${house.houseName} (${sexLabel}): ${quantity} ${unit} (${feedType})`,
+        summaryText: `${actor.fullName} added Feed Stock (${entryDate}) for ${house.houseName} (${sexLabel}): ${quantityKg} kg (${feedType})`,
         previousValues: null,
         updatedValues: {
           house: house.houseName,
           birdSex: sexLabel,
           date: entryDate,
           feedType,
-          quantity: `${quantity} ${unit}`,
+          quantityKg,
         },
       });
 
@@ -180,9 +182,11 @@ export async function updateFeedStock(
     const id = Number(req.params.id);
     const version = Number(req.body?.version);
     const birdSex = parseBirdSex(req.body?.birdSex);
-    const feedType = typeof req.body?.feedType === 'string' ? req.body.feedType.trim() : '';
-    const unit = req.body?.unit === 'bags' ? 'bags' : req.body?.unit === 'kg' ? 'kg' : null;
-    const quantity = normalizeQuantity(req.body?.quantity);
+    const feedType =
+      typeof req.body?.feedType === 'string' && req.body.feedType.trim()
+        ? req.body.feedType.trim()
+        : 'Breeder Feed';
+    const quantityKg = normalizeQuantityKg(req.body?.quantityKg ?? req.body?.quantity);
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
 
@@ -192,8 +196,8 @@ export async function updateFeedStock(
     if (!Number.isInteger(version) || version < 1) {
       throw new HttpError(400, 'Valid record version is required.');
     }
-    if (!birdSex || !feedType || !unit) {
-      throw new HttpError(400, 'Bird sex, feed type, and unit (bags or kg) are required.');
+    if (!birdSex) {
+      throw new HttpError(400, 'Bird sex (female or male) is required.');
     }
     if (!reason) {
       throw new HttpError(400, 'Correction reason is required when editing feed stock.');
@@ -221,8 +225,9 @@ export async function updateFeedStock(
         .set({
           birdSex,
           feedType,
-          quantity,
-          unit,
+          quantity: quantityKg,
+          quantityKg,
+          unit: 'kg',
           notes,
           updatedBy: actor.id,
           version: existing.version + 1,
@@ -244,12 +249,12 @@ export async function updateFeedStock(
         previousValues: {
           birdSex: existing.birdSex === 'female' ? 'Female' : 'Male',
           feedType: existing.feedType,
-          quantity: `${existing.quantity} ${existing.unit}`,
+          quantityKg: existing.quantityKg,
         },
         updatedValues: {
           birdSex: row.birdSex === 'female' ? 'Female' : 'Male',
           feedType: row.feedType,
-          quantity: `${row.quantity} ${row.unit}`,
+          quantityKg: row.quantityKg,
         },
         reason,
       });
@@ -264,8 +269,9 @@ export async function updateFeedStock(
 }
 
 /**
- * Computes remaining stock (inward - consumption) grouped by House and Bird Sex,
- * keeping bags and kg strictly separate.
+ * Computes remaining feed stock in kg:
+ * SUM(feed_stock_entries.quantity_kg) - SUM(feed_consumption_records.quantity_kg)
+ * grouped by House and Bird Sex (female / male).
  */
 export async function getFeedStockSummary(
   req: Request,
@@ -293,8 +299,7 @@ export async function getFeedStockSummary(
       .select({
         houseId: feedStockEntries.houseId,
         birdSex: feedStockEntries.birdSex,
-        quantity: feedStockEntries.quantity,
-        unit: feedStockEntries.unit,
+        quantityKg: feedStockEntries.quantityKg,
       })
       .from(feedStockEntries);
 
@@ -302,30 +307,23 @@ export async function getFeedStockSummary(
       .select({
         houseId: feedConsumptionRecords.houseId,
         birdSex: feedConsumptionRecords.birdSex,
-        quantity: feedConsumptionRecords.quantity,
-        unit: feedConsumptionRecords.unit,
+        quantityKg: feedConsumptionRecords.quantityKg,
       })
       .from(feedConsumptionRecords);
 
     const summary = activeHouses.flatMap((house) =>
       (['female', 'male'] as const).map((birdSex) => {
-        let inwardBags = 0;
-        let inwardKg = 0;
+        let inwardKgCents = 0;
         for (const r of inwardRows) {
           if (r.houseId === house.id && r.birdSex === birdSex) {
-            const val = Math.round(Number(r.quantity) * 100);
-            if (r.unit === 'bags') inwardBags += val;
-            else inwardKg += val;
+            inwardKgCents += Math.round(Number(r.quantityKg) * 100);
           }
         }
 
-        let usedBags = 0;
-        let usedKg = 0;
+        let usedKgCents = 0;
         for (const r of usedRows) {
           if (r.houseId === house.id && r.birdSex === birdSex) {
-            const val = Math.round(Number(r.quantity) * 100);
-            if (r.unit === 'bags') usedBags += val;
-            else usedKg += val;
+            usedKgCents += Math.round(Number(r.quantityKg) * 100);
           }
         }
 
@@ -334,12 +332,12 @@ export async function getFeedStockSummary(
           houseCode: house.houseCode,
           houseName: house.houseName,
           birdSex,
-          inwardBags: ((inwardBags) / 100).toFixed(2),
-          inwardKg: ((inwardKg) / 100).toFixed(2),
-          usedBags: ((usedBags) / 100).toFixed(2),
-          usedKg: ((usedKg) / 100).toFixed(2),
-          remainingBags: ((inwardBags - usedBags) / 100).toFixed(2),
-          remainingKg: ((inwardKg - usedKg) / 100).toFixed(2),
+          inwardKg: (inwardKgCents / 100).toFixed(2),
+          usedKg: (usedKgCents / 100).toFixed(2),
+          remainingKg: ((inwardKgCents - usedKgCents) / 100).toFixed(2),
+          inwardBags: '0.00',
+          usedBags: '0.00',
+          remainingBags: '0.00',
         };
       }),
     );
