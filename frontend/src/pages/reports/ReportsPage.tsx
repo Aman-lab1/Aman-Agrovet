@@ -1,5 +1,6 @@
 import { Download, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
 import { RefreshingBar, TableSkeleton } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
@@ -69,13 +70,24 @@ function computePresetBounds(
 
 export function ReportsPage() {
   const { isOwner } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const today = useMemo(() => getTodayIsoDate(), []);
 
+  const initialBatchParam = searchParams.get('batchId') || 'all';
+  const initialPresetParam = searchParams.get('preset') as RangePreset | null;
+  const validInitialPreset: RangePreset =
+    initialPresetParam && RANGE_PRESETS.some((p) => p.id === initialPresetParam)
+      ? initialPresetParam
+      : initialBatchParam !== 'all'
+        ? 'cumulative'
+        : 'this_month';
+
   const [activeTab, setActiveTab] = useState<ReportTab>('eggs');
-  const [rangePreset, setRangePreset] = useState<RangePreset>('this_month');
+  const [rangePreset, setRangePreset] = useState<RangePreset>(validInitialPreset);
   const [customStart, setCustomStart] = useState<string>(`${today.slice(0, 7)}-01`);
   const [customEnd, setCustomEnd] = useState<string>(today);
   const [selectedHouseId, setSelectedHouseId] = useState<string>('all');
+  const [selectedBatchId, setSelectedBatchId] = useState<string>(initialBatchParam);
 
   const [houses, setHouses] = useState<House[]>([]);
   const [batches, setBatches] = useState<FlockBatch[]>([]);
@@ -97,7 +109,13 @@ export function ReportsPage() {
     setLoading(true);
     setError(null);
     try {
-      const houseIdNum = selectedHouseId === 'all' ? undefined : Number(selectedHouseId);
+      const batchIdNum = selectedBatchId === 'all' ? undefined : Number(selectedBatchId);
+      const houseIdNum =
+        batchIdNum !== undefined
+          ? undefined
+          : selectedHouseId === 'all'
+            ? undefined
+            : Number(selectedHouseId);
       const { startDate, endDate } = computePresetBounds(rangePreset, customStart, customEnd);
 
       const [
@@ -113,13 +131,13 @@ export function ReportsPage() {
       ] = await Promise.all([
         fetchHouses(),
         fetchBatches(),
-        fetchEggProduction({ houseId: houseIdNum, startDate, endDate }),
-        fetchEggSales({ houseId: houseIdNum, startDate, endDate }),
-        fetchEggSalesSummary({ houseId: houseIdNum }),
-        fetchFeedConsumption({ houseId: houseIdNum, startDate, endDate }),
-        fetchFeedStock({ houseId: houseIdNum, startDate, endDate }),
-        fetchFeedStockSummary({ houseId: houseIdNum }),
-        fetchMortality({ houseId: houseIdNum, startDate, endDate }),
+        fetchEggProduction({ houseId: houseIdNum, batchId: batchIdNum, startDate, endDate }),
+        fetchEggSales({ houseId: houseIdNum, batchId: batchIdNum, startDate, endDate }),
+        fetchEggSalesSummary({ houseId: houseIdNum, batchId: batchIdNum }),
+        fetchFeedConsumption({ houseId: houseIdNum, batchId: batchIdNum, startDate, endDate }),
+        fetchFeedStock({ houseId: houseIdNum, batchId: batchIdNum, startDate, endDate }),
+        fetchFeedStockSummary({ houseId: houseIdNum, batchId: batchIdNum }),
+        fetchMortality({ houseId: houseIdNum, batchId: batchIdNum, startDate, endDate }),
       ]);
 
       setHouses(housesList.filter((h) => h.isActive));
@@ -136,17 +154,59 @@ export function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [isOwner, selectedHouseId, rangePreset, customStart, customEnd]);
+  }, [isOwner, selectedHouseId, selectedBatchId, rangePreset, customStart, customEnd]);
 
   useEffect(() => {
     void loadReports();
   }, [loadReports]);
+
+  // Sync URL query params cleanly when batchId or preset changes
+  const updateUrlParams = useCallback(
+    (nextBatchId: string, nextPreset: RangePreset) => {
+      const params = new URLSearchParams();
+      if (nextBatchId !== 'all') params.set('batchId', nextBatchId);
+      if (nextPreset === 'cumulative' || nextBatchId !== 'all') {
+        params.set('preset', nextPreset);
+      }
+      setSearchParams(params, { replace: true });
+    },
+    [setSearchParams],
+  );
+
+  const handleBatchChange = (nextBatchId: string) => {
+    setSelectedBatchId(nextBatchId);
+    if (nextBatchId !== 'all') {
+      setRangePreset('cumulative');
+      updateUrlParams(nextBatchId, 'cumulative');
+    } else {
+      updateUrlParams('all', rangePreset);
+    }
+  };
+
+  const handlePresetChange = (nextPreset: RangePreset) => {
+    setRangePreset(nextPreset);
+    updateUrlParams(selectedBatchId, nextPreset);
+  };
 
   const batchMap = useMemo(() => {
     const map = new Map<number, FlockBatch>();
     for (const b of batches) map.set(b.id, b);
     return map;
   }, [batches]);
+
+  const selectedBatch = useMemo(() => {
+    if (selectedBatchId === 'all') return null;
+    return batchMap.get(Number(selectedBatchId)) ?? null;
+  }, [selectedBatchId, batchMap]);
+
+  const activeBatchesList = useMemo(
+    () => batches.filter((b) => b.status === 'active'),
+    [batches],
+  );
+  const closedBatchesList = useMemo(
+    () => batches.filter((b) => b.status !== 'active'),
+    [batches],
+  );
 
   // Tab 1: Egg totals
   const eggTotals = useMemo(() => {
@@ -180,17 +240,40 @@ export function ReportsPage() {
       const gramsPerBird =
         totalBirdDays > 0 ? Number(((periodGivenKg * 1000) / totalBirdDays).toFixed(2)) : 0;
 
+      const hasInwardEntries = row.hasInwardEntries ?? Number(row.inwardKg) > 0;
+      const isClosedBatch = Boolean(row.isClosedBatch || selectedBatch?.status === 'closed');
+      const remainingStockKg =
+        row.remainingKg === null || (!hasInwardEntries && isClosedBatch)
+          ? null
+          : Number(Number(row.remainingKg).toFixed(2));
+
       return {
         houseId: row.houseId,
         houseName: row.houseName,
         birdSex: row.birdSex,
         feedReceivedKg: Number(periodReceivedKg.toFixed(2)),
         feedGivenKg: Number(periodGivenKg.toFixed(2)),
-        remainingStockKg: Number(Number(row.remainingKg).toFixed(2)),
+        remainingStockKg,
+        hasInwardEntries,
+        isClosedBatch,
         gramsPerBird,
       };
     });
-  }, [feedStockSummary, feedStockEntries, feedConsumption]);
+  }, [feedStockSummary, feedStockEntries, feedConsumption, selectedBatch?.status]);
+
+  const feedTotals = useMemo(() => {
+    const femaleKg = feedConsumption
+      .filter((c) => c.birdSex === 'female')
+      .reduce((acc, c) => acc + Number(c.quantityKg), 0);
+    const maleKg = feedConsumption
+      .filter((c) => c.birdSex === 'male')
+      .reduce((acc, c) => acc + Number(c.quantityKg), 0);
+    return {
+      femaleKg,
+      maleKg,
+      combinedKg: femaleKg + maleKg,
+    };
+  }, [feedConsumption]);
 
   // Tab 3: Mortality totals
   const mortalityTotals = useMemo(() => {
@@ -213,15 +296,27 @@ export function ReportsPage() {
   const buildExportContext = (): ReportExportContext => {
     const bounds = computePresetBounds(rangePreset, customStart, customEnd);
     const rangeLabel = RANGE_PRESETS.find((p) => p.id === rangePreset)?.label ?? 'Custom';
-    const houseLabel =
-      selectedHouseId === 'all'
+    const houseLabel = selectedBatch
+      ? selectedBatch.houseName
+      : selectedHouseId === 'all'
         ? 'All Houses'
         : houses.find((h) => String(h.id) === selectedHouseId)?.houseName ?? 'Selected House';
+    const batchLabel = selectedBatch
+      ? `${selectedBatch.batchCode} (${selectedBatch.status === 'closed' ? 'Closed' : 'Active'})`
+      : 'All Batches';
+    const batchSlug = selectedBatch
+      ? selectedBatch.batchCode.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+      : undefined;
+
     return {
       rangeLabel,
-      startDateLabel: bounds.startDate ?? 'All-Time',
-      endDateLabel: bounds.endDate ?? today,
+      startDateLabel:
+        bounds.startDate ?? (selectedBatch ? selectedBatch.placementDate : 'All-Time'),
+      endDateLabel:
+        bounds.endDate ?? (selectedBatch?.closedDate ? selectedBatch.closedDate : today),
       houseLabel,
+      batchLabel,
+      batchSlug,
       eggRecords,
       eggSales,
       eggSalesSummary,
@@ -328,9 +423,9 @@ export function ReportsPage() {
         </div>
       )}
 
-      {/* Filters: Date Presets + Custom Range + House */}
+      {/* Filters: Date Presets + Custom Range + House + Batch */}
       <div className="space-y-3 rounded-xl border border-border bg-surface p-4 shadow-sm">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Date range">
             {RANGE_PRESETS.map((preset) => {
               const active = rangePreset === preset.id;
@@ -338,7 +433,7 @@ export function ReportsPage() {
                 <button
                   key={preset.id}
                   type="button"
-                  onClick={() => setRangePreset(preset.id)}
+                  onClick={() => handlePresetChange(preset.id)}
                   className={`min-h-[38px] rounded-full border px-3.5 py-1 text-xs font-semibold transition-colors ${
                     active
                       ? 'border-primary bg-primary text-white'
@@ -351,19 +446,49 @@ export function ReportsPage() {
             })}
           </div>
 
-          <select
-            aria-label="Filter by House"
-            value={selectedHouseId}
-            onChange={(e) => setSelectedHouseId(e.target.value)}
-            className="min-h-[40px] rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground focus:border-primary focus:outline-none"
-          >
-            <option value="all">All Houses ({houses.length})</option>
-            {houses.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.houseName}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by Batch"
+              value={selectedBatchId}
+              onChange={(e) => handleBatchChange(e.target.value)}
+              className="min-h-[40px] rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground focus:border-primary focus:outline-none"
+            >
+              <option value="all">All Batches ({batches.length})</option>
+              {activeBatchesList.length > 0 && (
+                <optgroup label="Active Batches">
+                  {activeBatchesList.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.batchCode} — {b.houseName} (Active)
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {closedBatchesList.length > 0 && (
+                <optgroup label="Closed Batches">
+                  {closedBatchesList.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.batchCode} — {b.houseName} (Closed)
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+
+            <select
+              aria-label="Filter by House"
+              value={selectedBatch ? String(selectedBatch.houseId) : selectedHouseId}
+              disabled={Boolean(selectedBatch)}
+              onChange={(e) => setSelectedHouseId(e.target.value)}
+              className="min-h-[40px] rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground focus:border-primary focus:outline-none disabled:opacity-60"
+            >
+              <option value="all">All Houses ({houses.length})</option>
+              {houses.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.houseName}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {rangePreset === 'custom' && (
@@ -416,6 +541,114 @@ export function ReportsPage() {
       </div>
 
       <RefreshingBar active={loading && Boolean(eggSalesSummary)} />
+
+      {/* Lifetime Batch Summary Strip (shown whenever a specific batch is selected) */}
+      {selectedBatch && (
+        <section
+          aria-label="Selected batch lifetime summary"
+          className="rounded-xl border border-primary/25 bg-surface p-4 shadow-sm sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-base font-bold text-foreground">
+                {selectedBatch.batchCode} · {selectedBatch.houseName}
+              </h2>
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+                  selectedBatch.status === 'active'
+                    ? 'border-status-nominal/40 bg-status-nominal/5 text-status-nominal'
+                    : 'border-border bg-background text-muted'
+                }`}
+              >
+                {selectedBatch.status}
+              </span>
+            </div>
+            <span className="font-mono text-xs text-muted">
+              {selectedBatch.placementDate} → {selectedBatch.closedDate || 'Ongoing'} · Start Week{' '}
+              {selectedBatch.startingAgeWeeks}
+            </span>
+          </div>
+
+          <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-lg border border-border bg-background p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                Total Eggs &amp; HE
+              </p>
+              <p className="mt-1 font-mono text-lg font-bold text-primary">
+                {formatNumber(eggTotals.total)}
+              </p>
+              <p className="mt-0.5 font-mono text-[11px] text-muted">
+                HE: {formatNumber(eggTotals.hatching)} ({formatPercent(eggTotals.hatching, eggTotals.total)})
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-border bg-background p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                Com+Jumbo &amp; Reject
+              </p>
+              <p className="mt-1 font-mono text-base font-bold text-foreground">
+                {formatNumber(eggTotals.commercial + eggTotals.jumbo)}{' '}
+                <span className="text-xs font-normal text-muted">Com+J</span>
+              </p>
+              <p className="mt-0.5 font-mono text-[11px] text-status-alert">
+                Reject: {formatNumber(eggTotals.crack + eggTotals.kacha)} (Cr {formatNumber(eggTotals.crack)} + K {formatNumber(eggTotals.kacha)})
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-border bg-background p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                Total Feed Consumed
+              </p>
+              <p className="mt-1 font-mono text-lg font-bold text-foreground">
+                {formatNumber(Number(feedTotals.combinedKg.toFixed(0)))} kg
+              </p>
+              <p className="mt-0.5 font-mono text-[11px] text-muted">
+                F: {feedTotals.femaleKg.toFixed(1)} kg · M: {feedTotals.maleKg.toFixed(1)} kg
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-border bg-background p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                Cumulative Depletion
+              </p>
+              <p className="mt-1 font-mono text-lg font-bold text-status-alert">
+                {formatNumber(mortalityTotals.total)}{' '}
+                <span className="text-xs font-semibold">
+                  (
+                  {formatPercent(
+                    mortalityTotals.total,
+                    selectedBatch.initialFemales + selectedBatch.initialMales,
+                  )}
+                  )
+                </span>
+              </p>
+              <p className="mt-0.5 font-mono text-[11px] text-muted">
+                F: {mortalityTotals.fMort}m/{mortalityTotals.fCull}c · M: {mortalityTotals.mMort}m/
+                {mortalityTotals.mCull}c
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Helpful one-click switch to Cumulative when a narrow date preset has 0 records */}
+      {!loading &&
+        eggRecords.length === 0 &&
+        rangePreset !== 'cumulative' &&
+        rangePreset !== 'custom' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 px-4 py-3 text-xs">
+            <span className="font-medium text-foreground">
+              No egg records found in <strong>{RANGE_PRESETS.find((p) => p.id === rangePreset)?.label}</strong>. Historical or closed batch data may exist outside this window.
+            </span>
+            <button
+              type="button"
+              onClick={() => handlePresetChange('cumulative')}
+              className="min-h-[36px] rounded-lg bg-primary px-3.5 py-1.5 text-xs font-bold text-white hover:bg-primary-hover"
+            >
+              View Cumulative (All Time)
+            </button>
+          </div>
+        )}
 
       {error && (
         <div
@@ -653,10 +886,16 @@ export function ReportsPage() {
                             <td className="px-4 py-2.5 text-right">{row.feedGivenKg.toFixed(2)}</td>
                             <td
                               className={`px-4 py-2.5 text-right font-bold ${
-                                row.remainingStockKg < 0 ? 'text-status-alert' : 'text-primary'
+                                row.remainingStockKg === null
+                                  ? 'font-sans font-normal text-muted'
+                                  : row.remainingStockKg < 0
+                                    ? 'text-status-alert'
+                                    : 'text-primary'
                               }`}
                             >
-                              {row.remainingStockKg.toFixed(2)}
+                              {row.remainingStockKg === null
+                                ? '— (No inward logged)'
+                                : row.remainingStockKg.toFixed(2)}
                             </td>
                             <td className="px-4 py-2.5 text-right font-semibold text-foreground">
                               {row.gramsPerBird > 0 ? `${row.gramsPerBird.toFixed(1)} g` : '—'}

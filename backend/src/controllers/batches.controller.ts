@@ -15,6 +15,7 @@ export async function listBatches(_req: Request, res: Response, next: NextFuncti
         houseName: houses.houseName,
         primarySupervisorName: houses.primarySupervisorName,
         batchCode: flockBatches.batchCode,
+        batchName: flockBatches.batchCode,
         placementDate: flockBatches.placementDate,
         startingAgeWeeks: flockBatches.startingAgeWeeks,
         initialFemales: flockBatches.initialFemales,

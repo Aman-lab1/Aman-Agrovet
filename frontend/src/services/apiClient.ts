@@ -470,6 +470,7 @@ export async function updateFeedConsumption(
 // Feed Stock (Inward + Remaining Summary)
 export async function fetchFeedStock(params?: {
   houseId?: number;
+  batchId?: number;
   birdSex?: BirdSex;
   startDate?: string;
   endDate?: string;
@@ -479,6 +480,7 @@ export async function fetchFeedStock(params?: {
 }> {
   const query = new URLSearchParams();
   if (params?.houseId) query.set('houseId', String(params.houseId));
+  if (params?.batchId) query.set('batchId', String(params.batchId));
   if (params?.birdSex) query.set('birdSex', params.birdSex);
   if (params?.startDate) query.set('startDate', params.startDate);
   if (params?.endDate) query.set('endDate', params.endDate);
@@ -525,9 +527,11 @@ export async function updateFeedStock(
 
 export async function fetchFeedStockSummary(params?: {
   houseId?: number;
+  batchId?: number;
 }): Promise<FeedStockSummaryRow[]> {
   const query = new URLSearchParams();
   if (params?.houseId) query.set('houseId', String(params.houseId));
+  if (params?.batchId) query.set('batchId', String(params.batchId));
   const qs = query.toString();
   const data = await apiRequest<{ summary: FeedStockSummaryRow[] }>(
     `/feed-stock/summary${qs ? `?${qs}` : ''}`,
@@ -613,9 +617,11 @@ export async function fetchEggSales(params?: {
 
 export async function fetchEggSalesSummary(params?: {
   houseId?: number;
+  batchId?: number;
 }): Promise<EggSalesSummary> {
   const query = new URLSearchParams();
   if (params?.houseId) query.set('houseId', String(params.houseId));
+  if (params?.batchId) query.set('batchId', String(params.batchId));
   const qs = query.toString();
   return apiRequest<EggSalesSummary>(`/egg-sales/summary${qs ? `?${qs}` : ''}`);
 }

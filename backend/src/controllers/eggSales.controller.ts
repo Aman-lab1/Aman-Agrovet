@@ -98,12 +98,18 @@ export async function getEggSalesSummary(
 ): Promise<void> {
   try {
     const houseId = req.query.houseId ? Number(req.query.houseId) : null;
+    const batchId = req.query.batchId ? Number(req.query.batchId) : null;
     const validHouseId =
       houseId && Number.isInteger(houseId) && houseId > 0 ? houseId : null;
+    const validBatchId =
+      batchId && Number.isInteger(batchId) && batchId > 0 ? batchId : null;
 
     const prodConditions = [eq(eggProductionRecords.isDeleted, false)];
     if (validHouseId) {
       prodConditions.push(eq(eggProductionRecords.houseId, validHouseId));
+    }
+    if (validBatchId) {
+      prodConditions.push(eq(eggProductionRecords.batchId, validBatchId));
     }
 
     const [prodTotals] = await db
@@ -113,7 +119,9 @@ export async function getEggSalesSummary(
       .from(eggProductionRecords)
       .where(and(...prodConditions));
 
-    const salesConditions = validHouseId ? [eq(eggSales.houseId, validHouseId)] : [];
+    const salesConditions = [];
+    if (validHouseId) salesConditions.push(eq(eggSales.houseId, validHouseId));
+    if (validBatchId) salesConditions.push(eq(eggSales.batchId, validBatchId));
 
     const [salesTotals] = await db
       .select({

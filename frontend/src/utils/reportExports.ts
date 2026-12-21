@@ -16,7 +16,9 @@ export interface FeedReportRow {
   birdSex: 'female' | 'male';
   feedReceivedKg: number;
   feedGivenKg: number;
-  remainingStockKg: number;
+  remainingStockKg: number | null;
+  hasInwardEntries: boolean;
+  isClosedBatch: boolean;
   gramsPerBird: number;
 }
 
@@ -25,6 +27,8 @@ export interface ReportExportContext {
   startDateLabel: string;
   endDateLabel: string;
   houseLabel: string;
+  batchLabel: string;
+  batchSlug?: string;
   eggRecords: EggProductionRecord[];
   eggSales: EggSaleRecord[];
   eggSalesSummary: EggSalesSummary | null;
@@ -77,10 +81,11 @@ function triggerCsvDownload(
 
 export function exportReportCsv(activeTab: ReportTab, ctx: ReportExportContext): void {
   const dateStamp = getTodayIsoDate();
+  const prefix = ctx.batchSlug ? `aman-agrovet-${ctx.batchSlug}` : 'aman-agrovet';
 
   if (activeTab === 'eggs') {
     triggerCsvDownload(
-      `aman-agrovet-eggs-report-${dateStamp}.csv`,
+      `${prefix}-eggs-report-${dateStamp}.csv`,
       [
         'Date',
         'House',
@@ -113,7 +118,7 @@ export function exportReportCsv(activeTab: ReportTab, ctx: ReportExportContext):
 
   if (activeTab === 'feed') {
     triggerCsvDownload(
-      `aman-agrovet-feed-report-${dateStamp}.csv`,
+      `${prefix}-feed-report-${dateStamp}.csv`,
       [
         'House',
         'Bird Sex',
@@ -127,7 +132,7 @@ export function exportReportCsv(activeTab: ReportTab, ctx: ReportExportContext):
         r.birdSex === 'female' ? 'Female' : 'Male',
         r.feedReceivedKg.toFixed(2),
         r.feedGivenKg.toFixed(2),
-        r.remainingStockKg.toFixed(2),
+        r.remainingStockKg === null ? 'No inward logged' : r.remainingStockKg.toFixed(2),
         r.gramsPerBird.toFixed(2),
       ]),
     );
@@ -135,7 +140,7 @@ export function exportReportCsv(activeTab: ReportTab, ctx: ReportExportContext):
   }
 
   triggerCsvDownload(
-    `aman-agrovet-mortality-report-${dateStamp}.csv`,
+    `${prefix}-mortality-report-${dateStamp}.csv`,
     [
       'Date',
       'House',
@@ -189,7 +194,11 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
 
   const totalFeedReceived = ctx.feedReportRows.reduce((a, r) => a + r.feedReceivedKg, 0);
   const totalFeedGiven = ctx.feedReportRows.reduce((a, r) => a + r.feedGivenKg, 0);
-  const totalFeedRemaining = ctx.feedReportRows.reduce((a, r) => a + r.remainingStockKg, 0);
+  const hasAnyRemaining = ctx.feedReportRows.some((r) => r.remainingStockKg !== null);
+  const totalFeedRemaining = ctx.feedReportRows.reduce(
+    (a, r) => a + (r.remainingStockKg ?? 0),
+    0,
+  );
   const totalDepletion = ctx.mortalityRecords.reduce(
     (a, r) => a + r.totalFemaleDepletion + r.totalMaleDepletion,
     0,
@@ -201,8 +210,9 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
   const summaryRows = sanitizeMatrix([
     ['AMAN Agrovet — Operations Report Summary'],
     ['Generated On', getTodayIsoDate()],
-    ['Date Range', `${ctx.rangeLabel} (${ctx.startDateLabel} to ${ctx.endDateLabel})`],
+    ['Batch Filter', ctx.batchLabel],
     ['House Filter', ctx.houseLabel],
+    ['Date Range', `${ctx.rangeLabel} (${ctx.startDateLabel} to ${ctx.endDateLabel})`],
     [],
     ['KPI Metric', 'Value'],
     ['Total Eggs Collected', eggTotals.total],
@@ -215,7 +225,10 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
     ['Remaining HE Stock', ctx.eggSalesSummary?.remainingHeStock ?? 0],
     ['Feed Received in Period (kg)', Number(totalFeedReceived.toFixed(2))],
     ['Feed Given in Period (kg)', Number(totalFeedGiven.toFixed(2))],
-    ['Remaining Feed Stock (kg)', Number(totalFeedRemaining.toFixed(2))],
+    [
+      'Remaining Feed Stock (kg)',
+      hasAnyRemaining ? Number(totalFeedRemaining.toFixed(2)) : 'No inward logged',
+    ],
     ['Total Mortality & Culls (Period)', totalDepletion],
   ]);
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
@@ -309,7 +322,7 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
       r.birdSex === 'female' ? 'Female' : 'Male',
       Number(r.feedReceivedKg.toFixed(2)),
       Number(r.feedGivenKg.toFixed(2)),
-      Number(r.remainingStockKg.toFixed(2)),
+      r.remainingStockKg === null ? 'No inward logged' : Number(r.remainingStockKg.toFixed(2)),
       Number(r.gramsPerBird.toFixed(2)),
     ]),
   ]);
@@ -370,7 +383,10 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
 
   const safeStart = ctx.startDateLabel.replace(/[^0-9A-Za-z-]/g, '');
   const safeEnd = ctx.endDateLabel.replace(/[^0-9A-Za-z-]/g, '');
-  XLSX.writeFile(wb, `aman-agrovet-report-${safeStart}-to-${safeEnd}.xlsx`);
+  const filename = ctx.batchSlug
+    ? `aman-agrovet-${ctx.batchSlug}-report.xlsx`
+    : `aman-agrovet-report-${safeStart}-to-${safeEnd}.xlsx`;
+  XLSX.writeFile(wb, filename);
 }
 
 /**
@@ -415,7 +431,9 @@ export async function exportReportPdf(
   doc.text(tabTitles[activeTab], 36, 43);
 
   doc.setFontSize(9);
-  doc.text(`Generated: ${getTodayIsoDate()}`, pageWidth - 36, 26, { align: 'right' });
+  doc.text(`Generated: ${getTodayIsoDate()} | ${ctx.batchLabel}`, pageWidth - 36, 26, {
+    align: 'right',
+  });
   doc.text(
     `${ctx.rangeLabel} (${ctx.startDateLabel} to ${ctx.endDateLabel}) | ${ctx.houseLabel}`,
     pageWidth - 36,
@@ -512,12 +530,13 @@ export async function exportReportPdf(
   } else if (activeTab === 'feed') {
     const totalRec = ctx.feedReportRows.reduce((a, r) => a + r.feedReceivedKg, 0);
     const totalGiven = ctx.feedReportRows.reduce((a, r) => a + r.feedGivenKg, 0);
-    const totalRem = ctx.feedReportRows.reduce((a, r) => a + r.remainingStockKg, 0);
+    const hasAnyRem = ctx.feedReportRows.some((r) => r.remainingStockKg !== null);
+    const totalRem = ctx.feedReportRows.reduce((a, r) => a + (r.remainingStockKg ?? 0), 0);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
     doc.text(
-      `Received: ${totalRec.toFixed(2)} kg   |   Given: ${totalGiven.toFixed(2)} kg   |   Remaining Stock: ${totalRem.toFixed(2)} kg`,
+      `Received: ${totalRec.toFixed(2)} kg   |   Given: ${totalGiven.toFixed(2)} kg   |   Remaining Stock: ${hasAnyRem ? `${totalRem.toFixed(2)} kg` : 'No inward logged'}`,
       36,
       startY,
     );
@@ -543,7 +562,7 @@ export async function exportReportPdf(
               r.birdSex === 'female' ? 'Female' : 'Male',
               r.feedReceivedKg.toFixed(2),
               r.feedGivenKg.toFixed(2),
-              r.remainingStockKg.toFixed(2),
+              r.remainingStockKg === null ? '— (No inward)' : r.remainingStockKg.toFixed(2),
               r.gramsPerBird > 0 ? `${r.gramsPerBird.toFixed(1)} g` : '—',
             ]),
       headStyles: { fillColor: forestGreen, textColor: 255, fontSize: 8.5 },
@@ -631,5 +650,8 @@ export async function exportReportPdf(
 
   const safeStart = ctx.startDateLabel.replace(/[^0-9A-Za-z-]/g, '');
   const safeEnd = ctx.endDateLabel.replace(/[^0-9A-Za-z-]/g, '');
-  doc.save(`aman-agrovet-${activeTab}-${safeStart}-to-${safeEnd}.pdf`);
+  const filename = ctx.batchSlug
+    ? `aman-agrovet-${ctx.batchSlug}-${activeTab}-report.pdf`
+    : `aman-agrovet-${activeTab}-${safeStart}-to-${safeEnd}.pdf`;
+  doc.save(filename);
 }

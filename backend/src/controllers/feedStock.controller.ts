@@ -1,9 +1,10 @@
-import { and, asc, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lte, ne } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
 import {
   feedConsumptionRecords,
   feedStockEntries,
+  flockBatches,
   houses,
 } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
@@ -30,12 +31,34 @@ export async function listFeedStock(
 ): Promise<void> {
   try {
     const houseId = req.query.houseId ? Number(req.query.houseId) : null;
+    const batchId = req.query.batchId ? Number(req.query.batchId) : null;
     const birdSex = parseBirdSex(req.query.birdSex);
     const startDate = parseOptionalIsoDate(req.query.startDate, 'startDate');
     const endDate = parseOptionalIsoDate(req.query.endDate, 'endDate');
 
     const conditions = [];
-    if (houseId && Number.isInteger(houseId) && houseId > 0) {
+    if (batchId && Number.isInteger(batchId) && batchId > 0) {
+      const [batch] = await db
+        .select({
+          houseId: flockBatches.houseId,
+          status: flockBatches.status,
+          placementDate: flockBatches.placementDate,
+          closedDate: flockBatches.closedDate,
+        })
+        .from(flockBatches)
+        .where(eq(flockBatches.id, batchId))
+        .limit(1);
+
+      if (!batch) {
+        res.status(200).json({ records: [], totals: { kg: '0.00', bags: '0.00' } });
+        return;
+      }
+      conditions.push(eq(feedStockEntries.houseId, batch.houseId));
+      conditions.push(gte(feedStockEntries.entryDate, batch.placementDate));
+      if (batch.status === 'closed' && batch.closedDate) {
+        conditions.push(lte(feedStockEntries.entryDate, batch.closedDate));
+      }
+    } else if (houseId && Number.isInteger(houseId) && houseId > 0) {
       conditions.push(eq(feedStockEntries.houseId, houseId));
     }
     if (birdSex) {
@@ -263,9 +286,11 @@ export async function updateFeedStock(
 }
 
 /**
- * Computes remaining feed stock in kg:
- * SUM(feed_stock_entries.quantity_kg) - SUM(feed_consumption_records.quantity_kg)
- * grouped by House and Bird Sex (female / male).
+ * Computes feed stock balance in kg grouped by House and Bird Sex (female / male).
+ * - When no batchId is provided (live stock mode): excludes consumption from closed batches
+ *   so historical Excel-imported batches without inward entries never poison live house stock.
+ * - When batchId is provided: scopes consumption strictly to that batch and inward entries to
+ *   that batch's house & lifetime window, returning `hasInwardEntries` and `isClosedBatch`.
  */
 export async function getFeedStockSummary(
   req: Request,
@@ -274,6 +299,90 @@ export async function getFeedStockSummary(
 ): Promise<void> {
   try {
     const houseIdFilter = req.query.houseId ? Number(req.query.houseId) : null;
+    const batchIdFilter = req.query.batchId ? Number(req.query.batchId) : null;
+    const validBatchId =
+      batchIdFilter && Number.isInteger(batchIdFilter) && batchIdFilter > 0
+        ? batchIdFilter
+        : null;
+
+    if (validBatchId) {
+      const [batch] = await db
+        .select({
+          id: flockBatches.id,
+          houseId: flockBatches.houseId,
+          houseCode: houses.houseCode,
+          houseName: houses.houseName,
+          status: flockBatches.status,
+          placementDate: flockBatches.placementDate,
+          closedDate: flockBatches.closedDate,
+        })
+        .from(flockBatches)
+        .innerJoin(houses, eq(flockBatches.houseId, houses.id))
+        .where(eq(flockBatches.id, validBatchId))
+        .limit(1);
+
+      if (!batch) {
+        res.status(200).json({ summary: [] });
+        return;
+      }
+
+      const inwardConditions = [
+        eq(feedStockEntries.houseId, batch.houseId),
+        gte(feedStockEntries.entryDate, batch.placementDate),
+      ];
+      if (batch.status === 'closed' && batch.closedDate) {
+        inwardConditions.push(lte(feedStockEntries.entryDate, batch.closedDate));
+      }
+
+      const inwardRows = await db
+        .select({
+          birdSex: feedStockEntries.birdSex,
+          quantityKg: feedStockEntries.quantityKg,
+        })
+        .from(feedStockEntries)
+        .where(and(...inwardConditions));
+
+      const usedRows = await db
+        .select({
+          birdSex: feedConsumptionRecords.birdSex,
+          quantityKg: feedConsumptionRecords.quantityKg,
+        })
+        .from(feedConsumptionRecords)
+        .where(eq(feedConsumptionRecords.batchId, batch.id));
+
+      const isClosedBatch = batch.status === 'closed';
+      const summary = (['female', 'male'] as const).map((birdSex) => {
+        let inwardKgCents = 0;
+        for (const r of inwardRows) {
+          if (r.birdSex === birdSex) inwardKgCents += Math.round(Number(r.quantityKg) * 100);
+        }
+        let usedKgCents = 0;
+        for (const r of usedRows) {
+          if (r.birdSex === birdSex) usedKgCents += Math.round(Number(r.quantityKg) * 100);
+        }
+        const hasInwardEntries = inwardKgCents > 0;
+        return {
+          houseId: batch.houseId,
+          houseCode: batch.houseCode,
+          houseName: batch.houseName,
+          birdSex,
+          hasInwardEntries,
+          isClosedBatch,
+          inwardKg: (inwardKgCents / 100).toFixed(2),
+          usedKg: (usedKgCents / 100).toFixed(2),
+          remainingKg:
+            !hasInwardEntries && isClosedBatch
+              ? null
+              : ((inwardKgCents - usedKgCents) / 100).toFixed(2),
+          inwardBags: '0.00',
+          usedBags: '0.00',
+          remainingBags: '0.00',
+        };
+      });
+
+      res.status(200).json({ summary });
+      return;
+    }
 
     const activeHouses = await db
       .select({
@@ -297,13 +406,16 @@ export async function getFeedStockSummary(
       })
       .from(feedStockEntries);
 
+    // Exclude consumption from closed batches so historical batches never poison live house stock
     const usedRows = await db
       .select({
         houseId: feedConsumptionRecords.houseId,
         birdSex: feedConsumptionRecords.birdSex,
         quantityKg: feedConsumptionRecords.quantityKg,
       })
-      .from(feedConsumptionRecords);
+      .from(feedConsumptionRecords)
+      .innerJoin(flockBatches, eq(feedConsumptionRecords.batchId, flockBatches.id))
+      .where(ne(flockBatches.status, 'closed'));
 
     const summary = activeHouses.flatMap((house) =>
       (['female', 'male'] as const).map((birdSex) => {
@@ -321,11 +433,14 @@ export async function getFeedStockSummary(
           }
         }
 
+        const hasInwardEntries = inwardKgCents > 0;
         return {
           houseId: house.id,
           houseCode: house.houseCode,
           houseName: house.houseName,
           birdSex,
+          hasInwardEntries,
+          isClosedBatch: false,
           inwardKg: (inwardKgCents / 100).toFixed(2),
           usedKg: (usedKgCents / 100).toFixed(2),
           remainingKg: ((inwardKgCents - usedKgCents) / 100).toFixed(2),

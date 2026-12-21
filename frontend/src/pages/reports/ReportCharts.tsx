@@ -243,12 +243,13 @@ export function FeedCharts({
   summaryRows: FeedReportRow[];
   consumptionRecords: FeedConsumptionRecord[];
 }) {
+  const hasRemaining = summaryRows.some((r) => r.remainingStockKg !== null);
   const balanceData = useMemo(() => {
     return summaryRows.map((r) => ({
       name: `${r.houseName} (${r.birdSex === 'female' ? 'F' : 'M'})`,
       received: r.feedReceivedKg,
       given: r.feedGivenKg,
-      remaining: r.remainingStockKg,
+      remaining: r.remainingStockKg ?? 0,
     }));
   }, [summaryRows]);
 
@@ -285,22 +286,30 @@ export function FeedCharts({
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
       <ChartCard
         title="Feed Balance by House & Bird Sex (kg)"
-        subtitle="Period Received vs. Given and live Remaining Stock"
+        subtitle={
+          hasRemaining
+            ? 'Period Received vs. Given and live Remaining Stock'
+            : 'Historical Feed Consumed by Bird Sex (no inward stock logged)'
+        }
         isEmpty={balanceData.length === 0}
       >
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={balanceData} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
             <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#475569' }} />
-            <YAxis tick={{ fontSize: 11, fill: '#475569' }} width={48} />
+            <YAxis tick={{ fontSize: 11, fill: '#475569' }} width={56} />
             <Tooltip
               formatter={(value) => [`${Number(value ?? 0).toFixed(2)} kg`, '']}
               contentStyle={{ fontSize: 12, borderRadius: 8, borderColor: '#E2E8F0' }}
             />
             <Legend wrapperStyle={{ fontSize: 11 }} />
-            <Bar dataKey="received" name="Received (kg)" fill="#166534" radius={[3, 3, 0, 0]} />
-            <Bar dataKey="given" name="Given (kg)" fill="#64748B" radius={[3, 3, 0, 0]} />
-            <Bar dataKey="remaining" name="Remaining (kg)" fill="#0284C7" radius={[3, 3, 0, 0]} />
+            {hasRemaining && (
+              <Bar dataKey="received" name="Received (kg)" fill="#166534" radius={[3, 3, 0, 0]} />
+            )}
+            <Bar dataKey="given" name="Given (kg)" fill={hasRemaining ? '#64748B' : '#166534'} radius={[3, 3, 0, 0]} />
+            {hasRemaining && (
+              <Bar dataKey="remaining" name="Remaining (kg)" fill="#0284C7" radius={[3, 3, 0, 0]} />
+            )}
           </BarChart>
         </ResponsiveContainer>
       </ChartCard>

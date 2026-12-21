@@ -1,4 +1,4 @@
-import { Lock } from 'lucide-react';
+import { BarChart3, Lock } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CardsSkeleton } from '../../components/common/Skeletons';
@@ -135,12 +135,13 @@ export function FarmsPage() {
                     <th className="whitespace-nowrap px-4 py-3.5">Initial Female / Male</th>
                     <th className="whitespace-nowrap px-4 py-3.5">Male : Female Ratio</th>
                     <th className="whitespace-nowrap px-4 py-3.5">Status</th>
+                    {isOwner && <th className="whitespace-nowrap px-4 py-3.5 text-right">Overall Report</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {batches.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-10 text-center text-xs text-muted">
+                      <td colSpan={isOwner ? 10 : 9} className="px-4 py-10 text-center text-xs text-muted">
                         No breeder batches started yet.
                       </td>
                     </tr>
@@ -180,6 +181,17 @@ export function FarmsPage() {
                             {batch.status}
                           </span>
                         </td>
+                        {isOwner && (
+                          <td className="whitespace-nowrap px-4 py-3 text-right">
+                            <Link
+                              to={`/reports?batchId=${batch.id}&preset=cumulative`}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-primary-hover"
+                            >
+                              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>View Overall Report</span>
+                            </Link>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}

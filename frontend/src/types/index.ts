@@ -39,6 +39,7 @@ export interface FlockBatch {
   houseName: string;
   primarySupervisorName: string | null;
   batchCode: string;
+  batchName?: string;
   placementDate: string;
   startingAgeWeeks: number;
   initialFemales: number;
@@ -207,12 +208,14 @@ export interface FeedStockSummaryRow {
   houseCode: string;
   houseName: string;
   birdSex: BirdSex;
+  hasInwardEntries?: boolean;
+  isClosedBatch?: boolean;
   inwardBags: string;
   inwardKg: string;
   usedBags: string;
   usedKg: string;
   remainingBags: string;
-  remainingKg: string;
+  remainingKg: string | null;
 }
 
 export interface MortalityRecord {
@@ -258,6 +261,7 @@ export interface DashboardFeedStockRow {
   houseCode: string;
   houseName: string;
   birdSex: BirdSex;
+  hasInwardEntries?: boolean;
   inwardKg: number;
   usedKg: number;
   remainingKg: number;
@@ -285,6 +289,7 @@ export interface DashboardBatchMetric {
   houseName: string;
   primarySupervisorName: string | null;
   batchCode: string;
+  batchName?: string;
   placementDate: string;
   startingAgeWeeks: number;
   initialFemales: number;

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, lte, ne, sql } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
 import {
@@ -151,7 +151,7 @@ export async function getDashboard(
     const totalHeDispatched = Number(heSalesRow?.totalHeDispatched ?? 0);
     const remainingHeStock = totalHeProduced - totalHeDispatched;
 
-    // 6. Remaining Feed Stock (kg) by House & Bird Sex
+    // 6. Remaining Feed Stock (kg) by House & Bird Sex (excluding closed historical batches)
     const allInwardFeed = await db
       .select({
         houseId: feedStockEntries.houseId,
@@ -166,7 +166,9 @@ export async function getDashboard(
         birdSex: feedConsumptionRecords.birdSex,
         quantityKg: feedConsumptionRecords.quantityKg,
       })
-      .from(feedConsumptionRecords);
+      .from(feedConsumptionRecords)
+      .innerJoin(flockBatches, eq(feedConsumptionRecords.batchId, flockBatches.id))
+      .where(ne(flockBatches.status, 'closed'));
 
     const feedStockByHouseSex = activeHousesList.flatMap((house) =>
       (['female', 'male'] as const).map((birdSex) => {
@@ -187,6 +189,7 @@ export async function getDashboard(
           houseCode: house.houseCode,
           houseName: house.houseName,
           birdSex,
+          hasInwardEntries: inwardKgCents > 0,
           inwardKg: Number((inwardKgCents / 100).toFixed(2)),
           usedKg: Number((usedKgCents / 100).toFixed(2)),
           remainingKg: Number(((inwardKgCents - usedKgCents) / 100).toFixed(2)),
