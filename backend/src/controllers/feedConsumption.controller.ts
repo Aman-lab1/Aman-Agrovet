@@ -9,13 +9,15 @@ import {
 } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
+import {
+  assertIsoDate,
+  assertSafeDecimalKg,
+  parseOptionalIsoDate,
+  sanitizeOptionalText,
+} from '../utils/validation.js';
 
 function normalizeQuantityKg(value: unknown): string {
-  const num = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(num) || num <= 0) {
-    throw new HttpError(400, 'Feed quantity (kg) must be greater than 0.');
-  }
-  return num.toFixed(2);
+  return assertSafeDecimalKg(value, 'Feed quantity (kg)');
 }
 
 function parseBirdSex(value: unknown): 'female' | 'male' | null {
@@ -36,14 +38,8 @@ export async function listFeedConsumption(
     const houseId = req.query.houseId ? Number(req.query.houseId) : null;
     const batchId = req.query.batchId ? Number(req.query.batchId) : null;
     const birdSex = parseBirdSex(req.query.birdSex);
-    const startDate =
-      typeof req.query.startDate === 'string' && req.query.startDate.trim()
-        ? req.query.startDate.trim()
-        : null;
-    const endDate =
-      typeof req.query.endDate === 'string' && req.query.endDate.trim()
-        ? req.query.endDate.trim()
-        : null;
+    const startDate = parseOptionalIsoDate(req.query.startDate, 'startDate');
+    const endDate = parseOptionalIsoDate(req.query.endDate, 'endDate');
 
     const conditions = [];
     if (houseId && Number.isInteger(houseId) && houseId > 0) {
@@ -162,20 +158,15 @@ export async function createFeedConsumption(
   try {
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
-    const feedDate = typeof req.body?.feedDate === 'string' ? req.body.feedDate.trim() : '';
+    const feedDate = assertIsoDate(req.body?.feedDate, 'feedDate');
     const birdSex = parseBirdSex(req.body?.birdSex) ?? 'female';
     const feedType =
-      typeof req.body?.feedType === 'string' && req.body.feedType.trim()
-        ? req.body.feedType.trim()
-        : 'Breeder Feed';
+      sanitizeOptionalText(req.body?.feedType, 'feedType', 80) ?? 'Breeder Feed';
     const quantityKg = normalizeQuantityKg(req.body?.quantityKg ?? req.body?.quantity);
-    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
+    const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
       throw new HttpError(400, 'Valid flock batch is required.');
-    }
-    if (!feedDate) {
-      throw new HttpError(400, 'Feed date is required.');
     }
 
     const created = await db.transaction(async (tx) => {

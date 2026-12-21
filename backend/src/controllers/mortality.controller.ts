@@ -4,16 +4,15 @@ import { db } from '../db/index.js';
 import { flockBatches, houses, mortalityRecords } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
+import {
+  assertIsoDate,
+  assertSafeInt,
+  parseOptionalIsoDate,
+  sanitizeOptionalText,
+} from '../utils/validation.js';
 
 function parseNonNegativeInt(raw: unknown, fieldName: string, defaultValue = 0): number {
-  if (raw === undefined || raw === null || raw === '') {
-    return defaultValue;
-  }
-  const num = Number(raw);
-  if (!Number.isInteger(num) || num < 0) {
-    throw new HttpError(400, `${fieldName} must be an integer >= 0.`);
-  }
-  return num;
+  return assertSafeInt(raw, fieldName, { min: 0, max: 1_000_000, defaultValue });
 }
 
 function formatMortalityRow<
@@ -41,14 +40,8 @@ export async function listMortality(
   try {
     const houseId = req.query.houseId ? Number(req.query.houseId) : null;
     const batchId = req.query.batchId ? Number(req.query.batchId) : null;
-    const startDate =
-      typeof req.query.startDate === 'string' && req.query.startDate.trim()
-        ? req.query.startDate.trim()
-        : null;
-    const endDate =
-      typeof req.query.endDate === 'string' && req.query.endDate.trim()
-        ? req.query.endDate.trim()
-        : null;
+    const startDate = parseOptionalIsoDate(req.query.startDate, 'startDate');
+    const endDate = parseOptionalIsoDate(req.query.endDate, 'endDate');
 
     const conditions = [];
     if (houseId && Number.isInteger(houseId) && houseId > 0) {
@@ -102,8 +95,7 @@ export async function createMortality(
   try {
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
-    const mortalityDate =
-      typeof req.body?.mortalityDate === 'string' ? req.body.mortalityDate.trim() : '';
+    const mortalityDate = assertIsoDate(req.body?.mortalityDate, 'mortalityDate');
     const femaleMortality = parseNonNegativeInt(
       req.body?.femaleMortality ?? req.body?.femalesCount,
       'femaleMortality',
@@ -117,16 +109,11 @@ export async function createMortality(
     const femaleCulls = parseNonNegativeInt(req.body?.femaleCulls, 'femaleCulls', 0);
     const maleCulls = parseNonNegativeInt(req.body?.maleCulls, 'maleCulls', 0);
     const reasonCategory =
-      typeof req.body?.reasonCategory === 'string' && req.body.reasonCategory.trim()
-        ? req.body.reasonCategory.trim()
-        : 'General';
-    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
+      sanitizeOptionalText(req.body?.reasonCategory, 'reasonCategory', 80) ?? 'General';
+    const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
       throw new HttpError(400, 'Valid flock batch is required.');
-    }
-    if (!mortalityDate) {
-      throw new HttpError(400, 'Mortality date is required.');
     }
     if (femaleMortality + femaleCulls + maleMortality + maleCulls === 0) {
       throw new HttpError(400, 'Enter at least 1 Female or Male mortality or cull count.');

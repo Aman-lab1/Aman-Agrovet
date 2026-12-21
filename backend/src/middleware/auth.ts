@@ -44,7 +44,9 @@ export async function requireAuth(
   }
 
   try {
-    const decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
+    const decoded = jwt.verify(token, env.JWT_SECRET, {
+      algorithms: ['HS256'],
+    }) as JwtPayload;
     const userId = Number(decoded.sub);
     if (!Number.isInteger(userId) || userId <= 0) {
       res.status(401).json({ error: 'Unauthorized', message: 'Invalid token subject' });

@@ -16,6 +16,7 @@ import {
   getTodayIsoDate,
   type DashboardRange,
 } from '../utils/calculations.js';
+import { parseOptionalIsoDate } from '../utils/validation.js';
 
 const VALID_RANGES: DashboardRange[] = ['today', 'last_7_days', 'this_month', 'cumulative'];
 
@@ -30,9 +31,7 @@ export async function getDashboard(
       ? (rawRange as DashboardRange)
       : 'today';
     const referenceDate =
-      typeof req.query.date === 'string' && req.query.date.trim()
-        ? req.query.date.trim()
-        : getTodayIsoDate();
+      parseOptionalIsoDate(req.query.date, 'date') ?? getTodayIsoDate();
     const houseIdFilter = req.query.houseId ? Number(req.query.houseId) : null;
     const validHouseId =
       houseIdFilter && Number.isInteger(houseIdFilter) && houseIdFilter > 0

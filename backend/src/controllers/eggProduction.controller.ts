@@ -9,17 +9,15 @@ import {
 } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
+import {
+  assertIsoDate,
+  assertSafeInt,
+  parseOptionalIsoDate,
+  sanitizeOptionalText,
+} from '../utils/validation.js';
 
 function parseNonNegativeInt(raw: unknown, fieldName: string, defaultValue?: number): number {
-  if (raw === undefined || raw === null || raw === '') {
-    if (defaultValue !== undefined) return defaultValue;
-    throw new HttpError(400, `${fieldName} is required and must be a non-negative integer.`);
-  }
-  const num = Number(raw);
-  if (!Number.isInteger(num) || num < 0) {
-    throw new HttpError(400, `${fieldName} must be a non-negative integer.`);
-  }
-  return num;
+  return assertSafeInt(raw, fieldName, { min: 0, max: 10_000_000, defaultValue });
 }
 
 function parseEggInputs(body: Record<string, unknown> | undefined) {
@@ -85,14 +83,8 @@ export async function listEggProduction(
   try {
     const houseId = req.query.houseId ? Number(req.query.houseId) : null;
     const batchId = req.query.batchId ? Number(req.query.batchId) : null;
-    const startDate =
-      typeof req.query.startDate === 'string' && req.query.startDate.trim()
-        ? req.query.startDate.trim()
-        : null;
-    const endDate =
-      typeof req.query.endDate === 'string' && req.query.endDate.trim()
-        ? req.query.endDate.trim()
-        : null;
+    const startDate = parseOptionalIsoDate(req.query.startDate, 'startDate');
+    const endDate = parseOptionalIsoDate(req.query.endDate, 'endDate');
 
     const conditions = [eq(eggProductionRecords.isDeleted, false)];
     if (houseId && Number.isInteger(houseId) && houseId > 0) {
@@ -169,15 +161,11 @@ export async function createEggProduction(
   try {
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
-    const collectionDate =
-      typeof req.body?.collectionDate === 'string' ? req.body.collectionDate.trim() : '';
-    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
+    const collectionDate = assertIsoDate(req.body?.collectionDate, 'collectionDate');
+    const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
       throw new HttpError(400, 'Valid flock batch is required.');
-    }
-    if (!collectionDate) {
-      throw new HttpError(400, 'Collection date is required.');
     }
 
     const eggs = parseEggInputs(req.body);
@@ -259,8 +247,8 @@ export async function updateEggProduction(
     const actor = req.user!;
     const id = Number(req.params.id);
     const version = Number(req.body?.version);
-    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
+    const reason = sanitizeOptionalText(req.body?.reason, 'reason', 500) ?? '';
 
     if (!Number.isInteger(id) || id <= 0) {
       throw new HttpError(400, 'Invalid egg production record ID.');

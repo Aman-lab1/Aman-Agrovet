@@ -10,6 +10,12 @@ import {
 } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
+import {
+  assertIsoDate,
+  assertSafeInt,
+  parseOptionalIsoDate,
+  sanitizeOptionalText,
+} from '../utils/validation.js';
 
 function parseOptionalPositiveInt(raw: unknown, fieldName: string): number | null {
   if (raw === undefined || raw === null || raw === '') return null;
@@ -21,11 +27,7 @@ function parseOptionalPositiveInt(raw: unknown, fieldName: string): number | nul
 }
 
 function parsePositiveInt(raw: unknown, fieldName: string): number {
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    throw new HttpError(400, `${fieldName} must be an integer greater than 0.`);
-  }
-  return parsed;
+  return assertSafeInt(raw, fieldName, { min: 1, max: 10_000_000 });
 }
 
 export async function listEggSales(
@@ -36,14 +38,8 @@ export async function listEggSales(
   try {
     const houseId = req.query.houseId ? Number(req.query.houseId) : null;
     const batchId = req.query.batchId ? Number(req.query.batchId) : null;
-    const startDate =
-      typeof req.query.startDate === 'string' && req.query.startDate.trim()
-        ? req.query.startDate.trim()
-        : null;
-    const endDate =
-      typeof req.query.endDate === 'string' && req.query.endDate.trim()
-        ? req.query.endDate.trim()
-        : null;
+    const startDate = parseOptionalIsoDate(req.query.startDate, 'startDate');
+    const endDate = parseOptionalIsoDate(req.query.endDate, 'endDate');
 
     const conditions = [];
     if (houseId && Number.isInteger(houseId) && houseId > 0) {
@@ -147,19 +143,13 @@ export async function createEggSale(
 ): Promise<void> {
   try {
     const actor = req.user!;
-    const saleDate = typeof req.body?.saleDate === 'string' ? req.body.saleDate.trim() : '';
+    const saleDate = assertIsoDate(req.body?.saleDate, 'saleDate');
     const requestedHouseId = parseOptionalPositiveInt(req.body?.houseId, 'houseId');
     const requestedBatchId = parseOptionalPositiveInt(req.body?.batchId, 'batchId');
     const quantity = parsePositiveInt(req.body?.quantity, 'quantity');
-    const vehicleNumber =
-      typeof req.body?.vehicleNumber === 'string' ? req.body.vehicleNumber.trim() || null : null;
-    const buyerParty =
-      typeof req.body?.buyerParty === 'string' ? req.body.buyerParty.trim() || null : null;
-    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
-
-    if (!saleDate) {
-      throw new HttpError(400, 'Sale / dispatch date is required.');
-    }
+    const vehicleNumber = sanitizeOptionalText(req.body?.vehicleNumber, 'vehicleNumber', 80);
+    const buyerParty = sanitizeOptionalText(req.body?.buyerParty, 'buyerParty', 160);
+    const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
 
     const created = await db.transaction(async (tx) => {
       let houseId = requestedHouseId;
@@ -260,9 +250,7 @@ export async function updateEggSale(
     const id = Number(req.params.id);
     const version = Number(req.body?.version);
     const saleDate =
-      typeof req.body?.saleDate === 'string' && req.body.saleDate.trim()
-        ? req.body.saleDate.trim()
-        : undefined;
+      req.body?.saleDate !== undefined ? assertIsoDate(req.body.saleDate, 'saleDate') : undefined;
     const quantity =
       req.body?.quantity !== undefined ? parsePositiveInt(req.body.quantity, 'quantity') : undefined;
     const requestedHouseId =
@@ -275,23 +263,17 @@ export async function updateEggSale(
         : undefined;
     const vehicleNumber =
       req.body?.vehicleNumber !== undefined
-        ? typeof req.body.vehicleNumber === 'string'
-          ? req.body.vehicleNumber.trim() || null
-          : null
+        ? sanitizeOptionalText(req.body.vehicleNumber, 'vehicleNumber', 80)
         : undefined;
     const buyerParty =
       req.body?.buyerParty !== undefined
-        ? typeof req.body.buyerParty === 'string'
-          ? req.body.buyerParty.trim() || null
-          : null
+        ? sanitizeOptionalText(req.body.buyerParty, 'buyerParty', 160)
         : undefined;
     const notes =
       req.body?.notes !== undefined
-        ? typeof req.body.notes === 'string'
-          ? req.body.notes.trim() || null
-          : null
+        ? sanitizeOptionalText(req.body.notes, 'notes', 1000)
         : undefined;
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() || null : null;
+    const reason = sanitizeOptionalText(req.body?.reason, 'reason', 500);
 
     if (!Number.isInteger(id) || id <= 0) {
       throw new HttpError(400, 'Invalid egg sale record ID.');
