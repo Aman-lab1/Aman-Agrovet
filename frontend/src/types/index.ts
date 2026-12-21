@@ -5,6 +5,7 @@ export interface AuthUser {
   username: string;
   fullName: string;
   role: UserRole;
+  defaultHouseId: number | null;
 }
 
 export interface LoginResponse {
@@ -72,6 +73,8 @@ export interface AppUser {
   username: string;
   fullName: string;
   role: UserRole;
+  defaultHouseId: number | null;
+  defaultHouseName?: string | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -124,11 +127,41 @@ export interface EggProductionRecord {
   collectionDate: string;
   hatchingEggs: number;
   commercialEggs: number;
+  jumboEggs: number;
+  crackEggs: number;
+  kachaEggs: number;
   rejectEggs: number;
+  commercialDisplay: number;
+  rejectTotal: number;
+  totalEggs: number;
   notes: string | null;
   version: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EggSaleRecord {
+  id: number;
+  saleDate: string;
+  houseId: number | null;
+  houseName: string | null;
+  batchId: number | null;
+  batchCode: string | null;
+  quantity: number;
+  vehicleNumber: string | null;
+  buyerParty: string | null;
+  notes: string | null;
+  version: number;
+  createdBy: number;
+  createdByName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EggSalesSummary {
+  totalHeProduced: number;
+  totalHeDispatched: number;
+  remainingHeStock: number;
 }
 
 export type BirdSex = 'female' | 'male';
@@ -142,8 +175,11 @@ export interface FeedConsumptionRecord {
   feedDate: string;
   birdSex: BirdSex;
   feedType: string;
+  quantityKg: string;
   quantity: string;
   unit: 'bags' | 'kg';
+  openingLiveBirds?: number;
+  gramsPerBird?: number;
   notes: string | null;
   version: number;
   createdAt: string;
@@ -157,6 +193,7 @@ export interface FeedStockEntry {
   houseName: string;
   birdSex: BirdSex;
   feedType: string;
+  quantityKg: string;
   quantity: string;
   unit: 'bags' | 'kg';
   notes: string | null;
@@ -187,6 +224,12 @@ export interface MortalityRecord {
   mortalityDate: string;
   femalesCount: number;
   malesCount: number;
+  femaleMortality: number;
+  maleMortality: number;
+  femaleCulls: number;
+  maleCulls: number;
+  totalFemaleDepletion: number;
+  totalMaleDepletion: number;
   reasonCategory: string;
   notes: string | null;
   version: number;
@@ -195,6 +238,45 @@ export interface MortalityRecord {
 }
 
 export type DashboardRange = 'today' | 'last_7_days' | 'this_month' | 'cumulative';
+
+export interface DashboardHouseEggBreakdown {
+  houseId: number;
+  houseCode: string;
+  houseName: string;
+  total: number;
+  hatching: number;
+  commercialDisplay: number;
+  commercial: number;
+  jumbo: number;
+  rejectTotal: number;
+  crack: number;
+  kacha: number;
+}
+
+export interface DashboardFeedStockRow {
+  houseId: number;
+  houseCode: string;
+  houseName: string;
+  birdSex: BirdSex;
+  inwardKg: number;
+  usedKg: number;
+  remainingKg: number;
+}
+
+export interface DashboardFlockSummary {
+  openingLiveFemales: number;
+  openingLiveMales: number;
+  currentLiveFemales: number;
+  currentLiveMales: number;
+  periodFemaleMortality: number;
+  periodMaleMortality: number;
+  periodFemaleCulls: number;
+  periodMaleCulls: number;
+  cumulativeFemaleMortality: number;
+  cumulativeMaleMortality: number;
+  cumulativeFemaleCulls: number;
+  cumulativeMaleCulls: number;
+}
 
 export interface DashboardBatchMetric {
   id: number;
@@ -214,11 +296,21 @@ export interface DashboardBatchMetric {
   currentLiveMales: number;
   periodFemaleDeaths: number;
   periodMaleDeaths: number;
+  periodFemaleCulls: number;
+  periodMaleCulls: number;
   cumulativeFemaleDeaths: number;
   cumulativeMaleDeaths: number;
+  cumulativeFemaleCulls: number;
+  cumulativeMaleCulls: number;
   hatchingEggs: number;
   commercialEggs: number;
+  jumboEggs: number;
+  crackEggs: number;
+  kachaEggs: number;
+  commercialDisplay: number;
   rejectEggs: number;
+  rejectTotal: number;
+  totalEggs: number;
   feedBags: number;
   feedKg: number;
 }
@@ -230,6 +322,24 @@ export interface DashboardData {
   endDate: string;
   totalHouses: number;
   activeBatchesCount: number;
+  eggs: {
+    total: number;
+    hatching: number;
+    commercialDisplay: number;
+    commercial: number;
+    jumbo: number;
+    rejectTotal: number;
+    crack: number;
+    kacha: number;
+    byHouse: DashboardHouseEggBreakdown[];
+  };
+  heStock: {
+    totalProduced: number;
+    totalDispatched: number;
+    remainingHeStock: number;
+  };
+  feedStockByHouseSex: DashboardFeedStockRow[];
+  flock: DashboardFlockSummary;
   attendance: {
     totalActiveStaff: number;
     present: number;

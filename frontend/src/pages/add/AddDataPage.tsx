@@ -1,0 +1,1221 @@
+import {
+  AlertCircle,
+  Building2,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Egg,
+  PackagePlus,
+  Truck,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../../contexts/AuthContext';
+import {
+  createEggProduction,
+  createEggSale,
+  createFeedConsumption,
+  createFeedStock,
+  fetchDashboard,
+  fetchEggSalesSummary,
+  fetchHouses,
+  createMortality,
+} from '../../services/apiClient';
+import type {
+  BirdSex,
+  DashboardData,
+  EggSalesSummary,
+  House,
+} from '../../types';
+import {
+  formatFlockAge,
+  formatNumber,
+  formatPercent,
+  getTodayIsoDate,
+} from '../../utils/flockMath';
+
+function parseNonNegInt(raw: string): number {
+  if (!raw.trim()) return 0;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : -1;
+}
+
+function parseNonNegFloat(raw: string): number {
+  if (!raw.trim()) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : -1;
+}
+
+interface FeedbackBanner {
+  type: 'success' | 'error' | 'partial';
+  message: string;
+  details?: string[];
+}
+
+export function AddDataPage() {
+  const { user } = useAuth();
+  const today = useMemo(() => getTodayIsoDate(), []);
+
+  // Core reference state
+  const [houses, setHouses] = useState<House[]>([]);
+  const [selectedHouseId, setSelectedHouseId] = useState<string>('');
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [heSummary, setHeSummary] = useState<EggSalesSummary | null>(null);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Accordion state: Block 1 open by default, Blocks 2 & 3 collapsed
+  const [openDaily, setOpenDaily] = useState(true);
+  const [openFeedStock, setOpenFeedStock] = useState(false);
+  const [openEggSell, setOpenEggSell] = useState(false);
+
+  // Block 1: Daily Production state
+  const [dailyDate, setDailyDate] = useState(today);
+  const [femaleMortality, setFemaleMortality] = useState('');
+  const [femaleCulls, setFemaleCulls] = useState('');
+  const [maleMortality, setMaleMortality] = useState('');
+  const [maleCulls, setMaleCulls] = useState('');
+  const [hatchingEggs, setHatchingEggs] = useState('');
+  const [commercialEggs, setCommercialEggs] = useState('');
+  const [jumboEggs, setJumboEggs] = useState('');
+  const [crackEggs, setCrackEggs] = useState('');
+  const [kachaEggs, setKachaEggs] = useState('');
+  const [femaleFeedKg, setFemaleFeedKg] = useState('');
+  const [maleFeedKg, setMaleFeedKg] = useState('');
+  const [dailyNotes, setDailyNotes] = useState('');
+  const [savingDaily, setSavingDaily] = useState(false);
+  const [dailyFeedback, setDailyFeedback] = useState<FeedbackBanner | null>(null);
+
+  // Block 2: Feed Received / Restock state
+  const [stockHouseId, setStockHouseId] = useState<string>('');
+  const [stockDate, setStockDate] = useState(today);
+  const [stockBirdSex, setStockBirdSex] = useState<BirdSex>('female');
+  const [stockQuantityKg, setStockQuantityKg] = useState('');
+  const [stockNotes, setStockNotes] = useState('');
+  const [savingStock, setSavingStock] = useState(false);
+  const [stockFeedback, setStockFeedback] = useState<FeedbackBanner | null>(null);
+
+  // Block 3: Egg Sell / HE Dispatch state
+  const [saleDate, setSaleDate] = useState(today);
+  const [saleHouseId, setSaleHouseId] = useState<string>(''); // '' = All / Farm-wide
+  const [saleQuantity, setSaleQuantity] = useState('');
+  const [saleVehicle, setSaleVehicle] = useState('');
+  const [saleBuyer, setSaleBuyer] = useState('');
+  const [saleNotes, setSaleNotes] = useState('');
+  const [savingSale, setSavingSale] = useState(false);
+  const [saleFeedback, setSaleFeedback] = useState<FeedbackBanner | null>(null);
+
+  const loadContext = useCallback(
+    async (targetDate: string) => {
+      setLoadError(null);
+      try {
+        const [housesList, dashData, salesSummary] = await Promise.all([
+          fetchHouses(),
+          fetchDashboard({ range: 'today', date: targetDate }),
+          fetchEggSalesSummary(),
+        ]);
+        const activeHouses = housesList.filter((h) => h.isActive);
+        setHouses(activeHouses);
+        setDashboard(dashData);
+        setHeSummary(salesSummary);
+
+        setSelectedHouseId((prev) => {
+          if (prev && activeHouses.some((h) => String(h.id) === prev)) return prev;
+          if (
+            user?.defaultHouseId &&
+            activeHouses.some((h) => h.id === user.defaultHouseId)
+          ) {
+            return String(user.defaultHouseId);
+          }
+          return activeHouses[0] ? String(activeHouses[0].id) : '';
+        });
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : 'Failed to load farm data');
+      } finally {
+        setInitialLoading(false);
+      }
+    },
+    [user?.defaultHouseId],
+  );
+
+  useEffect(() => {
+    void loadContext(dailyDate);
+  }, [dailyDate, loadContext]);
+
+  // Keep Block 2 default house aligned with top house selector
+  useEffect(() => {
+    if (selectedHouseId) {
+      setStockHouseId(selectedHouseId);
+    }
+  }, [selectedHouseId]);
+
+  const selectedHouseNum = selectedHouseId ? Number(selectedHouseId) : null;
+  const activeBatch = useMemo(() => {
+    if (!dashboard || !selectedHouseNum) return null;
+    return dashboard.batches.find((b) => b.houseId === selectedHouseNum) ?? null;
+  }, [dashboard, selectedHouseNum]);
+
+  const flockAgeLabel = useMemo(() => {
+    if (!activeBatch) return 'No active batch';
+    return formatFlockAge(activeBatch.placementDate, activeBatch.startingAgeWeeks, dailyDate);
+  }, [activeBatch, dailyDate]);
+
+  const openingLiveFemales = activeBatch?.openingLiveFemales ?? 0;
+  const openingLiveMales = activeBatch?.openingLiveMales ?? 0;
+
+  // Live Egg Production calculations
+  const heVal = Math.max(0, parseNonNegInt(hatchingEggs));
+  const comVal = Math.max(0, parseNonNegInt(commercialEggs));
+  const jumboVal = Math.max(0, parseNonNegInt(jumboEggs));
+  const crackVal = Math.max(0, parseNonNegInt(crackEggs));
+  const kachaVal = Math.max(0, parseNonNegInt(kachaEggs));
+  const comPlusJumbo = comVal + jumboVal;
+  const crackPlusKacha = crackVal + kachaVal;
+  const totalEggsLive = heVal + comPlusJumbo + crackPlusKacha;
+
+  // Live Feed g/bird previews
+  const femaleKgNum = parseNonNegFloat(femaleFeedKg);
+  const maleKgNum = parseNonNegFloat(maleFeedKg);
+  const femaleGramsPerBird =
+    femaleKgNum > 0 && openingLiveFemales > 0
+      ? ((femaleKgNum * 1000) / openingLiveFemales).toFixed(1)
+      : null;
+  const maleGramsPerBird =
+    maleKgNum > 0 && openingLiveMales > 0
+      ? ((maleKgNum * 1000) / openingLiveMales).toFixed(1)
+      : null;
+
+  // Remaining feed stock for selected house in Block 2
+  const stockHouseNum = stockHouseId ? Number(stockHouseId) : null;
+  const stockHouseFemaleRem = useMemo(() => {
+    if (!dashboard || !stockHouseNum) return null;
+    return (
+      dashboard.feedStockByHouseSex.find(
+        (r) => r.houseId === stockHouseNum && r.birdSex === 'female',
+      )?.remainingKg ?? null
+    );
+  }, [dashboard, stockHouseNum]);
+
+  const stockHouseMaleRem = useMemo(() => {
+    if (!dashboard || !stockHouseNum) return null;
+    return (
+      dashboard.feedStockByHouseSex.find(
+        (r) => r.houseId === stockHouseNum && r.birdSex === 'male',
+      )?.remainingKg ?? null
+    );
+  }, [dashboard, stockHouseNum]);
+
+  // Block 1 Submit
+  const handleSaveDailyProduction = async (e: FormEvent) => {
+    e.preventDefault();
+    setDailyFeedback(null);
+
+    if (!activeBatch) {
+      setDailyFeedback({
+        type: 'error',
+        message: 'No active flock batch found for the selected house.',
+      });
+      return;
+    }
+
+    const fMort = parseNonNegInt(femaleMortality);
+    const fCull = parseNonNegInt(femaleCulls);
+    const mMort = parseNonNegInt(maleMortality);
+    const mCull = parseNonNegInt(maleCulls);
+    const he = parseNonNegInt(hatchingEggs);
+    const com = parseNonNegInt(commercialEggs);
+    const jumbo = parseNonNegInt(jumboEggs);
+    const crack = parseNonNegInt(crackEggs);
+    const kacha = parseNonNegInt(kachaEggs);
+    const fFeed = parseNonNegFloat(femaleFeedKg);
+    const mFeed = parseNonNegFloat(maleFeedKg);
+
+    if (
+      fMort < 0 ||
+      fCull < 0 ||
+      mMort < 0 ||
+      mCull < 0 ||
+      he < 0 ||
+      com < 0 ||
+      jumbo < 0 ||
+      crack < 0 ||
+      kacha < 0
+    ) {
+      setDailyFeedback({
+        type: 'error',
+        message: 'Mortality, cull, and egg counts must be whole numbers ≥ 0.',
+      });
+      return;
+    }
+    if (fFeed < 0 || mFeed < 0) {
+      setDailyFeedback({
+        type: 'error',
+        message: 'Feed given (kg) must be a valid number ≥ 0.',
+      });
+      return;
+    }
+
+    const hasDepletion = fMort + fCull + mMort + mCull > 0;
+    const hasEggs =
+      hatchingEggs.trim() !== '' ||
+      commercialEggs.trim() !== '' ||
+      jumboEggs.trim() !== '' ||
+      crackEggs.trim() !== '' ||
+      kachaEggs.trim() !== '';
+    const hasFemaleFeed = fFeed > 0;
+    const hasMaleFeed = mFeed > 0;
+
+    if (!hasDepletion && !hasEggs && !hasFemaleFeed && !hasMaleFeed) {
+      setDailyFeedback({
+        type: 'error',
+        message: 'Enter at least one Mortality/Cull, Egg, or Feed value before saving.',
+      });
+      return;
+    }
+
+    setSavingDaily(true);
+    const notesTrimmed = dailyNotes.trim() || undefined;
+    const successes: string[] = [];
+    const failures: string[] = [];
+
+    if (hasDepletion) {
+      try {
+        await createMortality({
+          batchId: activeBatch.id,
+          mortalityDate: dailyDate,
+          femaleMortality: fMort,
+          femaleCulls: fCull,
+          maleMortality: mMort,
+          maleCulls: mCull,
+          reasonCategory: 'Daily Log',
+          notes: notesTrimmed,
+        });
+        successes.push(
+          `Depletion saved (F: ${fMort} mort / ${fCull} cull, M: ${mMort} mort / ${mCull} cull)`,
+        );
+        setFemaleMortality('');
+        setFemaleCulls('');
+        setMaleMortality('');
+        setMaleCulls('');
+      } catch (err) {
+        failures.push(
+          `Mortality/Culls: ${err instanceof Error ? err.message : 'Failed to save'}`,
+        );
+      }
+    }
+
+    if (hasEggs) {
+      try {
+        const total = he + com + jumbo + crack + kacha;
+        await createEggProduction({
+          batchId: activeBatch.id,
+          collectionDate: dailyDate,
+          hatchingEggs: he,
+          commercialEggs: com,
+          jumboEggs: jumbo,
+          crackEggs: crack,
+          kachaEggs: kacha,
+          notes: notesTrimmed,
+        });
+        successes.push(`Eggs saved (${formatNumber(total)} total · ${formatNumber(he)} HE)`);
+        setHatchingEggs('');
+        setCommercialEggs('');
+        setJumboEggs('');
+        setCrackEggs('');
+        setKachaEggs('');
+      } catch (err) {
+        failures.push(`Eggs: ${err instanceof Error ? err.message : 'Failed to save'}`);
+      }
+    }
+
+    if (hasFemaleFeed) {
+      try {
+        await createFeedConsumption({
+          batchId: activeBatch.id,
+          feedDate: dailyDate,
+          birdSex: 'female',
+          feedType: 'Female Breeder Feed',
+          quantityKg: fFeed,
+          notes: notesTrimmed,
+        });
+        successes.push(`Female feed saved (${fFeed.toFixed(2)} kg)`);
+        setFemaleFeedKg('');
+      } catch (err) {
+        failures.push(
+          `Female Feed: ${err instanceof Error ? err.message : 'Failed to save'}`,
+        );
+      }
+    }
+
+    if (hasMaleFeed) {
+      try {
+        await createFeedConsumption({
+          batchId: activeBatch.id,
+          feedDate: dailyDate,
+          birdSex: 'male',
+          feedType: 'Male Breeder Feed',
+          quantityKg: mFeed,
+          notes: notesTrimmed,
+        });
+        successes.push(`Male feed saved (${mFeed.toFixed(2)} kg)`);
+        setMaleFeedKg('');
+      } catch (err) {
+        failures.push(`Male Feed: ${err instanceof Error ? err.message : 'Failed to save'}`);
+      }
+    }
+
+    if (failures.length === 0) {
+      setDailyNotes('');
+      setDailyFeedback({
+        type: 'success',
+        message: `Daily production saved for ${activeBatch.houseName} (${dailyDate}).`,
+        details: successes,
+      });
+    } else if (successes.length > 0) {
+      setDailyFeedback({
+        type: 'partial',
+        message: 'Partially saved — please review the failed item(s) below and retry.',
+        details: [...successes.map((s) => `✓ ${s}`), ...failures.map((f) => `✕ ${f}`)],
+      });
+    } else {
+      setDailyFeedback({
+        type: 'error',
+        message: 'Could not save daily production.',
+        details: failures,
+      });
+    }
+
+    if (successes.length > 0) {
+      await loadContext(dailyDate);
+    }
+    setSavingDaily(false);
+  };
+
+  // Block 2 Submit: Feed Received / Restock
+  const handleSaveFeedStock = async (e: FormEvent) => {
+    e.preventDefault();
+    setStockFeedback(null);
+
+    const hId = Number(stockHouseId);
+    const kg = parseNonNegFloat(stockQuantityKg);
+
+    if (!Number.isInteger(hId) || hId <= 0) {
+      setStockFeedback({ type: 'error', message: 'Select a valid house.' });
+      return;
+    }
+    if (!stockDate) {
+      setStockFeedback({ type: 'error', message: 'Select a date.' });
+      return;
+    }
+    if (kg <= 0) {
+      setStockFeedback({ type: 'error', message: 'Enter feed weight greater than 0 kg.' });
+      return;
+    }
+
+    setSavingStock(true);
+    try {
+      await createFeedStock({
+        houseId: hId,
+        entryDate: stockDate,
+        birdSex: stockBirdSex,
+        feedType: stockBirdSex === 'female' ? 'Female Breeder Feed' : 'Male Breeder Feed',
+        quantityKg: kg,
+        notes: stockNotes.trim() || undefined,
+      });
+      const houseName = houses.find((h) => h.id === hId)?.houseName ?? 'House';
+      setStockQuantityKg('');
+      setStockNotes('');
+      setStockFeedback({
+        type: 'success',
+        message: `Added ${kg.toFixed(2)} kg (${stockBirdSex === 'female' ? 'Female' : 'Male'}) to ${houseName}.`,
+      });
+      await loadContext(dailyDate);
+    } catch (err) {
+      setStockFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to save feed received entry.',
+      });
+    } finally {
+      setSavingStock(false);
+    }
+  };
+
+  // Block 3 Submit: Egg Sell / Hatching Egg Dispatch
+  const handleSaveEggSale = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaleFeedback(null);
+
+    const qty = parseNonNegInt(saleQuantity);
+    if (!saleDate) {
+      setSaleFeedback({ type: 'error', message: 'Select a dispatch date.' });
+      return;
+    }
+    if (qty <= 0) {
+      setSaleFeedback({
+        type: 'error',
+        message: 'Enter Hatching Eggs Taken (whole number > 0).',
+      });
+      return;
+    }
+
+    const houseIdOrNull = saleHouseId ? Number(saleHouseId) : null;
+    const matchedBatch = houseIdOrNull
+      ? dashboard?.batches.find((b) => b.houseId === houseIdOrNull) ?? null
+      : null;
+
+    setSavingSale(true);
+    try {
+      await createEggSale({
+        saleDate,
+        houseId: houseIdOrNull,
+        batchId: matchedBatch?.id ?? null,
+        quantity: qty,
+        vehicleNumber: saleVehicle.trim() || undefined,
+        buyerParty: saleBuyer.trim() || undefined,
+        notes: saleNotes.trim() || undefined,
+      });
+      setSaleQuantity('');
+      setSaleVehicle('');
+      setSaleBuyer('');
+      setSaleNotes('');
+      setSaleFeedback({
+        type: 'success',
+        message: `Dispatched ${formatNumber(qty)} Hatching Eggs (${saleDate}).`,
+      });
+      await loadContext(dailyDate);
+    } catch (err) {
+      setSaleFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to save HE dispatch.',
+      });
+    } finally {
+      setSavingSale(false);
+    }
+  };
+
+  const remainingHeStock = heSummary?.remainingHeStock ?? dashboard?.heStock.remainingHeStock ?? 0;
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 pb-8">
+      {/* Page Header */}
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl font-bold tracking-tight text-foreground">
+            + Add Daily Data
+          </h1>
+          <p className="mt-0.5 text-xs text-muted">
+            Fast mobile entry for daily production, feed restock, and HE dispatches
+          </p>
+        </div>
+        <Link
+          to="/"
+          className="inline-flex min-h-[44px] items-center rounded-md border border-border bg-surface px-3.5 text-xs font-semibold text-foreground hover:bg-background"
+        >
+          Dashboard
+        </Link>
+      </div>
+
+      {/* Top Sticky-Friendly House Selector */}
+      <section className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
+          <Building2 className="h-4 w-4 text-primary" aria-hidden="true" />
+          <label htmlFor="add-top-house">Active House</label>
+        </div>
+        <select
+          id="add-top-house"
+          value={selectedHouseId}
+          onChange={(e) => {
+            setSelectedHouseId(e.target.value);
+            setDailyFeedback(null);
+          }}
+          disabled={initialLoading || houses.length === 0}
+          className="mt-2 min-h-[48px] w-full rounded-lg border border-border bg-background px-3.5 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+        >
+          {houses.length === 0 ? (
+            <option value="">No active houses available</option>
+          ) : (
+            houses.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.houseName}
+                {h.primarySupervisorName ? ` — ${h.primarySupervisorName}` : ''}
+                {user?.defaultHouseId === h.id ? ' (Default)' : ''}
+              </option>
+            ))
+          )}
+        </select>
+
+        {loadError && (
+          <p role="alert" className="mt-2 text-xs font-medium text-status-alert">
+            {loadError}
+          </p>
+        )}
+      </section>
+
+      {/* BLOCK 1: DAILY PRODUCTION (Default Open) */}
+      <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
+        <button
+          type="button"
+          onClick={() => setOpenDaily((v) => !v)}
+          aria-expanded={openDaily}
+          className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-background/60"
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <Egg className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="font-display text-sm font-bold text-foreground">
+                1. Daily Production
+              </h2>
+              <p className="text-[11px] text-muted">
+                Mortality &amp; Culls · 5 Egg Categories · Feed Given (kg)
+              </p>
+            </div>
+          </div>
+          {openDaily ? (
+            <ChevronUp className="h-5 w-5 text-muted" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-5 w-5 text-muted" aria-hidden="true" />
+          )}
+        </button>
+
+        {openDaily && (
+          <form onSubmit={handleSaveDailyProduction} className="space-y-5 border-t border-border p-4">
+            {/* Date + Read-Only Flock Age & Opening Live Birds */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="daily-date"
+                  className="block text-xs font-semibold text-foreground"
+                >
+                  Entry Date
+                </label>
+                <input
+                  id="daily-date"
+                  type="date"
+                  value={dailyDate}
+                  onChange={(e) => setDailyDate(e.target.value)}
+                  required
+                  className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 text-sm font-mono text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+
+              <div className="rounded-lg border border-border bg-background px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-muted">Flock Age</span>
+                  <span className="font-mono text-xs font-bold text-primary">
+                    {flockAgeLabel}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/70 pt-1.5">
+                  <span className="text-[11px] font-medium text-muted">Opening Live Birds</span>
+                  <span className="font-mono text-xs font-semibold text-foreground">
+                    F: {formatNumber(openingLiveFemales)} · M: {formatNumber(openingLiveMales)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {!activeBatch && !initialLoading && (
+              <div className="rounded-lg border border-status-warning/40 bg-background px-3.5 py-2.5 text-xs text-status-warning">
+                No active batch in this house. Select another house or start a batch in Settings.
+              </div>
+            )}
+
+            {/* Depletion (Sex-Wise) */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
+                Depletion (Mortality &amp; Culls)
+              </h3>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="f-mort" className="block text-xs font-medium text-foreground">
+                    Female Mortality
+                  </label>
+                  <input
+                    id="f-mort"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={femaleMortality}
+                    onChange={(e) => setFemaleMortality(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="f-cull" className="block text-xs font-medium text-foreground">
+                    Female Culls
+                  </label>
+                  <input
+                    id="f-cull"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={femaleCulls}
+                    onChange={(e) => setFemaleCulls(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="m-mort" className="block text-xs font-medium text-foreground">
+                    Male Mortality
+                  </label>
+                  <input
+                    id="m-mort"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={maleMortality}
+                    onChange={(e) => setMaleMortality(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="m-cull" className="block text-xs font-medium text-foreground">
+                    Male Culls
+                  </label>
+                  <input
+                    id="m-cull"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={maleCulls}
+                    onChange={(e) => setMaleCulls(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Eggs Collected (5 Inputs) */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
+                Eggs Collected
+              </h3>
+
+              {/* Live Auto-Calculated Total Eggs Banner */}
+              <div className="rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs font-semibold text-primary">Total Eggs</span>
+                  <span className="font-mono text-xl font-bold text-primary">
+                    {formatNumber(totalEggsLive)}
+                  </span>
+                </div>
+                <p className="mt-1 font-mono text-[11px] text-muted">
+                  (Com+Jumbo: {formatNumber(comPlusJumbo)} | Crack+Kacha:{' '}
+                  {formatNumber(crackPlusKacha)} | HD%:{' '}
+                  {formatPercent(totalEggsLive, openingLiveFemales)} | HE%:{' '}
+                  {formatPercent(heVal, totalEggsLive)})
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className="col-span-2 sm:col-span-1">
+                  <label htmlFor="egg-he" className="block text-xs font-semibold text-foreground">
+                    Hatching (HE)
+                  </label>
+                  <input
+                    id="egg-he"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={hatchingEggs}
+                    onChange={(e) => setHatchingEggs(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="egg-com" className="block text-xs font-medium text-foreground">
+                    Commercial
+                  </label>
+                  <input
+                    id="egg-com"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={commercialEggs}
+                    onChange={(e) => setCommercialEggs(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="egg-jumbo" className="block text-xs font-medium text-foreground">
+                    Jumbo
+                  </label>
+                  <input
+                    id="egg-jumbo"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={jumboEggs}
+                    onChange={(e) => setJumboEggs(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="egg-crack" className="block text-xs font-medium text-foreground">
+                    Crack
+                  </label>
+                  <input
+                    id="egg-crack"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={crackEggs}
+                    onChange={(e) => setCrackEggs(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="egg-kacha" className="block text-xs font-medium text-foreground">
+                    Kacha
+                  </label>
+                  <input
+                    id="egg-kacha"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step={1}
+                    placeholder="0"
+                    value={kachaEggs}
+                    onChange={(e) => setKachaEggs(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Feed Given (kg) */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
+                Feed Given (kg)
+              </h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="feed-female-kg"
+                      className="block text-xs font-medium text-foreground"
+                    >
+                      Female Feed (kg)
+                    </label>
+                    {femaleGramsPerBird && (
+                      <span className="font-mono text-[11px] font-medium text-primary">
+                        {femaleGramsPerBird} g/bird
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    id="feed-female-kg"
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    step="0.01"
+                    placeholder="0.00"
+                    value={femaleFeedKg}
+                    onChange={(e) => setFemaleFeedKg(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="feed-male-kg"
+                      className="block text-xs font-medium text-foreground"
+                    >
+                      Male Feed (kg)
+                    </label>
+                    {maleGramsPerBird && (
+                      <span className="font-mono text-[11px] font-medium text-primary">
+                        {maleGramsPerBird} g/bird
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    id="feed-male-kg"
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    step="0.01"
+                    placeholder="0.00"
+                    value={maleFeedKg}
+                    onChange={(e) => setMaleFeedKg(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Optional Notes */}
+            <div>
+              <label htmlFor="daily-notes" className="block text-xs font-medium text-foreground">
+                Notes (Optional)
+              </label>
+              <input
+                id="daily-notes"
+                type="text"
+                placeholder="Any remarks for today's entry..."
+                value={dailyNotes}
+                onChange={(e) => setDailyNotes(e.target.value)}
+                className="mt-1 min-h-[44px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            {dailyFeedback && <InlineFeedback banner={dailyFeedback} />}
+
+            <button
+              type="submit"
+              disabled={savingDaily || !activeBatch}
+              className="min-h-[48px] w-full rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {savingDaily ? 'Saving Daily Production...' : 'Save Daily Production'}
+            </button>
+          </form>
+        )}
+      </section>
+
+      {/* BLOCK 2: FEED RECEIVED / RESTOCK (Collapsed by Default) */}
+      <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
+        <button
+          type="button"
+          onClick={() => setOpenFeedStock((v) => !v)}
+          aria-expanded={openFeedStock}
+          className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-background/60"
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <PackagePlus className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="font-display text-sm font-bold text-foreground">
+                2. Feed Received / Restock
+              </h2>
+              <p className="text-[11px] text-muted">
+                Log incoming feed in kg by House &amp; Bird Sex
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {stockHouseFemaleRem !== null && stockHouseMaleRem !== null && (
+              <span className="hidden rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[11px] font-medium text-foreground sm:inline-block">
+                F: {stockHouseFemaleRem.toFixed(0)}kg · M: {stockHouseMaleRem.toFixed(0)}kg
+              </span>
+            )}
+            {openFeedStock ? (
+              <ChevronUp className="h-5 w-5 text-muted" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-5 w-5 text-muted" aria-hidden="true" />
+            )}
+          </div>
+        </button>
+
+        {openFeedStock && (
+          <form onSubmit={handleSaveFeedStock} className="space-y-4 border-t border-border p-4">
+            {stockHouseFemaleRem !== null && stockHouseMaleRem !== null && (
+              <div className="flex items-center justify-between rounded-lg border border-border bg-background px-3.5 py-2 text-xs">
+                <span className="text-muted">Current Remaining Stock</span>
+                <span className="font-mono font-semibold text-foreground">
+                  Female: {stockHouseFemaleRem.toFixed(2)} kg · Male:{' '}
+                  {stockHouseMaleRem.toFixed(2)} kg
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="stock-house" className="block text-xs font-semibold text-foreground">
+                  House
+                </label>
+                <select
+                  id="stock-house"
+                  value={stockHouseId}
+                  onChange={(e) => setStockHouseId(e.target.value)}
+                  required
+                  className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                >
+                  {houses.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.houseName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="stock-date" className="block text-xs font-semibold text-foreground">
+                  Date Received
+                </label>
+                <input
+                  id="stock-date"
+                  type="date"
+                  value={stockDate}
+                  onChange={(e) => setStockDate(e.target.value)}
+                  required
+                  className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <span className="block text-xs font-semibold text-foreground">Bird Sex</span>
+                <div className="mt-1 grid grid-cols-2 gap-2">
+                  {(['female', 'male'] as const).map((sex) => {
+                    const active = stockBirdSex === sex;
+                    return (
+                      <button
+                        key={sex}
+                        type="button"
+                        onClick={() => setStockBirdSex(sex)}
+                        className={`min-h-[46px] rounded-lg border text-sm font-semibold transition-colors ${
+                          active
+                            ? 'border-primary bg-primary text-white'
+                            : 'border-border bg-background text-foreground hover:border-primary/40'
+                        }`}
+                      >
+                        {sex === 'female' ? 'Female' : 'Male'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="stock-kg" className="block text-xs font-semibold text-foreground">
+                  Weight Received (kg)
+                </label>
+                <input
+                  id="stock-kg"
+                  type="number"
+                  inputMode="decimal"
+                  min="0.01"
+                  step="0.01"
+                  placeholder="e.g. 2500"
+                  value={stockQuantityKg}
+                  onChange={(e) => setStockQuantityKg(e.target.value)}
+                  required
+                  className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="stock-notes" className="block text-xs font-medium text-foreground">
+                Truck / Plant / Notes (Optional)
+              </label>
+              <input
+                id="stock-notes"
+                type="text"
+                placeholder="Truck number, plant name, challan notes..."
+                value={stockNotes}
+                onChange={(e) => setStockNotes(e.target.value)}
+                className="mt-1 min-h-[44px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            {stockFeedback && <InlineFeedback banner={stockFeedback} />}
+
+            <button
+              type="submit"
+              disabled={savingStock}
+              className="min-h-[48px] w-full rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {savingStock ? 'Saving Feed Restock...' : 'Save Feed Received'}
+            </button>
+          </form>
+        )}
+      </section>
+
+      {/* BLOCK 3: EGG SELL / HATCHING EGG DISPATCH (Collapsed by Default) */}
+      <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
+        <button
+          type="button"
+          onClick={() => setOpenEggSell((v) => !v)}
+          aria-expanded={openEggSell}
+          className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-background/60"
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <Truck className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="font-display text-sm font-bold text-foreground">
+                3. Egg Sell / HE Dispatch
+              </h2>
+              <p className="text-[11px] text-muted">
+                Dispatch Hatching Eggs (HE) to hatchery / buyer
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1 font-mono text-xs font-bold text-primary">
+              HE Stock: {formatNumber(remainingHeStock)}
+            </span>
+            {openEggSell ? (
+              <ChevronUp className="h-5 w-5 text-muted" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-5 w-5 text-muted" aria-hidden="true" />
+            )}
+          </div>
+        </button>
+
+        {openEggSell && (
+          <form onSubmit={handleSaveEggSale} className="space-y-4 border-t border-border p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="sale-date" className="block text-xs font-semibold text-foreground">
+                  Dispatch Date
+                </label>
+                <input
+                  id="sale-date"
+                  type="date"
+                  value={saleDate}
+                  onChange={(e) => setSaleDate(e.target.value)}
+                  required
+                  className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="sale-house" className="block text-xs font-medium text-foreground">
+                  House (Optional)
+                </label>
+                <select
+                  id="sale-house"
+                  value={saleHouseId}
+                  onChange={(e) => setSaleHouseId(e.target.value)}
+                  className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                >
+                  <option value="">Farm-Wide (All Houses)</option>
+                  {houses.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.houseName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="sale-qty" className="block text-xs font-semibold text-foreground">
+                Hatching Eggs Taken (HE)
+              </label>
+              <input
+                id="sale-qty"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                step={1}
+                placeholder="e.g. 4200"
+                value={saleQuantity}
+                onChange={(e) => setSaleQuantity(e.target.value)}
+                required
+                className="mt-1 min-h-[48px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="sale-vehicle" className="block text-xs font-medium text-foreground">
+                  Vehicle / Car Number (Optional)
+                </label>
+                <input
+                  id="sale-vehicle"
+                  type="text"
+                  placeholder="e.g. WB-02-AB-1234"
+                  value={saleVehicle}
+                  onChange={(e) => setSaleVehicle(e.target.value)}
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="sale-buyer" className="block text-xs font-medium text-foreground">
+                  Buyer / Hatchery Party (Optional)
+                </label>
+                <input
+                  id="sale-buyer"
+                  type="text"
+                  placeholder="Hatchery or buyer name"
+                  value={saleBuyer}
+                  onChange={(e) => setSaleBuyer(e.target.value)}
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="sale-notes" className="block text-xs font-medium text-foreground">
+                Notes (Optional)
+              </label>
+              <input
+                id="sale-notes"
+                type="text"
+                placeholder="Tray count, gate pass, remarks..."
+                value={saleNotes}
+                onChange={(e) => setSaleNotes(e.target.value)}
+                className="mt-1 min-h-[44px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            {saleFeedback && <InlineFeedback banner={saleFeedback} />}
+
+            <button
+              type="submit"
+              disabled={savingSale}
+              className="min-h-[48px] w-full rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {savingSale ? 'Saving HE Dispatch...' : 'Save HE Dispatch'}
+            </button>
+          </form>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function InlineFeedback({ banner }: { banner: FeedbackBanner }) {
+  const styles =
+    banner.type === 'success'
+      ? 'border-status-nominal/40 bg-status-nominal/5 text-status-nominal'
+      : banner.type === 'partial'
+        ? 'border-status-warning/40 bg-status-warning/5 text-status-warning'
+        : 'border-status-alert/40 bg-status-alert/5 text-status-alert';
+
+  return (
+    <div role="status" className={`rounded-lg border px-3.5 py-2.5 text-xs ${styles}`}>
+      <div className="flex items-start gap-2 font-semibold">
+        {banner.type === 'success' ? (
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        ) : (
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        )}
+        <span>{banner.message}</span>
+      </div>
+      {banner.details && banner.details.length > 0 && (
+        <ul className="mt-1.5 space-y-0.5 pl-6 font-mono text-[11px] text-foreground">
+          {banner.details.map((line, i) => (
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -8,6 +8,8 @@ import type {
   DashboardData,
   DashboardRange,
   EggProductionRecord,
+  EggSaleRecord,
+  EggSalesSummary,
   Employee,
   FeedConsumptionRecord,
   FeedStockEntry,
@@ -252,6 +254,7 @@ export async function createUser(payload: {
   fullName: string;
   passcode: string;
   role: UserRole;
+  defaultHouseId?: number | null;
   addToEmployeeRoster?: boolean;
   designation?: string;
   monthlySalary?: number;
@@ -268,6 +271,7 @@ export async function updateUser(
   payload: {
     fullName?: string;
     role?: UserRole;
+    defaultHouseId?: number | null;
     isActive?: boolean;
     passcode?: string;
     reason?: string;
@@ -356,7 +360,10 @@ export async function createEggProduction(payload: {
   collectionDate: string;
   hatchingEggs: number;
   commercialEggs: number;
-  rejectEggs: number;
+  jumboEggs?: number;
+  crackEggs?: number;
+  kachaEggs?: number;
+  rejectEggs?: number;
   notes?: string;
 }): Promise<EggProductionRecord> {
   const data = await apiRequest<{ record: EggProductionRecord }>('/egg-production', {
@@ -371,7 +378,10 @@ export async function updateEggProduction(
   payload: {
     hatchingEggs: number;
     commercialEggs: number;
-    rejectEggs: number;
+    jumboEggs?: number;
+    crackEggs?: number;
+    kachaEggs?: number;
+    rejectEggs?: number;
     notes?: string;
     version: number;
     reason: string;
@@ -415,9 +425,10 @@ export async function createFeedConsumption(payload: {
   batchId: number;
   feedDate: string;
   birdSex: BirdSex;
-  feedType: string;
-  quantity: number;
-  unit: 'bags' | 'kg';
+  feedType?: string;
+  quantityKg?: number;
+  quantity?: number;
+  unit?: 'bags' | 'kg';
   notes?: string;
 }): Promise<FeedConsumptionRecord> {
   const data = await apiRequest<{ record: FeedConsumptionRecord }>('/feed-consumption', {
@@ -431,9 +442,10 @@ export async function updateFeedConsumption(
   id: number,
   payload: {
     birdSex: BirdSex;
-    feedType: string;
-    quantity: number;
-    unit: 'bags' | 'kg';
+    feedType?: string;
+    quantityKg?: number;
+    quantity?: number;
+    unit?: 'bags' | 'kg';
     notes?: string;
     version: number;
     reason: string;
@@ -465,9 +477,10 @@ export async function createFeedStock(payload: {
   houseId: number;
   entryDate: string;
   birdSex: BirdSex;
-  feedType: string;
-  quantity: number;
-  unit: 'bags' | 'kg';
+  feedType?: string;
+  quantityKg?: number;
+  quantity?: number;
+  unit?: 'bags' | 'kg';
   notes?: string;
 }): Promise<FeedStockEntry> {
   const data = await apiRequest<{ record: FeedStockEntry }>('/feed-stock', {
@@ -481,9 +494,10 @@ export async function updateFeedStock(
   id: number,
   payload: {
     birdSex: BirdSex;
-    feedType: string;
-    quantity: number;
-    unit: 'bags' | 'kg';
+    feedType?: string;
+    quantityKg?: number;
+    quantity?: number;
+    unit?: 'bags' | 'kg';
     notes?: string;
     version: number;
     reason: string;
@@ -526,9 +540,13 @@ export async function fetchMortality(params?: {
 export async function createMortality(payload: {
   batchId: number;
   mortalityDate: string;
-  femalesCount: number;
-  malesCount: number;
-  reasonCategory: string;
+  femaleMortality?: number;
+  maleMortality?: number;
+  femaleCulls?: number;
+  maleCulls?: number;
+  femalesCount?: number;
+  malesCount?: number;
+  reasonCategory?: string;
   notes?: string;
 }): Promise<MortalityRecord> {
   const data = await apiRequest<{ record: MortalityRecord }>('/mortality', {
@@ -541,15 +559,81 @@ export async function createMortality(payload: {
 export async function updateMortality(
   id: number,
   payload: {
-    femalesCount: number;
-    malesCount: number;
-    reasonCategory: string;
+    femaleMortality?: number;
+    maleMortality?: number;
+    femaleCulls?: number;
+    maleCulls?: number;
+    femalesCount?: number;
+    malesCount?: number;
+    reasonCategory?: string;
     notes?: string;
     version: number;
     reason: string;
   },
 ): Promise<MortalityRecord> {
   const data = await apiRequest<{ record: MortalityRecord }>(`/mortality/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+// Egg Sales (Hatching Egg Dispatches)
+export async function fetchEggSales(params?: {
+  houseId?: number;
+  batchId?: number;
+  startDate?: string;
+  endDate?: string;
+}): Promise<{ records: EggSaleRecord[]; totalDispatched: number }> {
+  const query = new URLSearchParams();
+  if (params?.houseId) query.set('houseId', String(params.houseId));
+  if (params?.batchId) query.set('batchId', String(params.batchId));
+  if (params?.startDate) query.set('startDate', params.startDate);
+  if (params?.endDate) query.set('endDate', params.endDate);
+  const qs = query.toString();
+  return apiRequest(`/egg-sales${qs ? `?${qs}` : ''}`);
+}
+
+export async function fetchEggSalesSummary(params?: {
+  houseId?: number;
+}): Promise<EggSalesSummary> {
+  const query = new URLSearchParams();
+  if (params?.houseId) query.set('houseId', String(params.houseId));
+  const qs = query.toString();
+  return apiRequest<EggSalesSummary>(`/egg-sales/summary${qs ? `?${qs}` : ''}`);
+}
+
+export async function createEggSale(payload: {
+  saleDate: string;
+  houseId?: number | null;
+  batchId?: number | null;
+  quantity: number;
+  vehicleNumber?: string;
+  buyerParty?: string;
+  notes?: string;
+}): Promise<EggSaleRecord> {
+  const data = await apiRequest<{ record: EggSaleRecord }>('/egg-sales', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.record;
+}
+
+export async function updateEggSale(
+  id: number,
+  payload: {
+    saleDate?: string;
+    houseId?: number | null;
+    batchId?: number | null;
+    quantity?: number;
+    vehicleNumber?: string;
+    buyerParty?: string;
+    notes?: string;
+    version: number;
+    reason?: string;
+  },
+): Promise<EggSaleRecord> {
+  const data = await apiRequest<{ record: EggSaleRecord }>(`/egg-sales/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });

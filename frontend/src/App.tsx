@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { AddDataPage } from './pages/add/AddDataPage';
 import { AttendancePage } from './pages/attendance/AttendancePage';
 import { AuditLogsPage } from './pages/audit-logs/AuditLogsPage';
 import { LoginPage } from './pages/auth/LoginPage';
@@ -32,6 +33,7 @@ function AuthenticatedRoutes() {
     <AppLayout>
       <Routes>
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/add" element={<AddDataPage />} />
         <Route path="/employees" element={<EmployeesPage />} />
         <Route path="/attendance" element={<AttendancePage />} />
         <Route path="/farms" element={<FarmsPage />} />
