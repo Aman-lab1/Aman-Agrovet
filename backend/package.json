@@ -11,7 +11,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:seed": "tsx src/db/seed.ts",
+    "db:reset-farm": "tsx src/db/resetFarmData.ts",
+    "db:import-batch1": "tsx src/db/importBatch1Excel.ts"
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -19,7 +21,8 @@
     "drizzle-orm": "^0.44.7",
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
