@@ -1,5 +1,5 @@
 /**
- * Pure domain calculation helpers for Phase 2 Demo UI preview.
+ * Pure domain calculation helpers for AMAN Agrovet V3.
  * Follows docs/CALCULATIONS.md specifications.
  */
 

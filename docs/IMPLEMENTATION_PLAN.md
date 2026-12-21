@@ -1,17 +1,15 @@
 # Implementation Plan
 
-> **Source of Truth:** Derived from [implementation_plan.md](../implementation_plan.md).
-> **Current Phase:** **Phase 1 (Complete)**. Phases 2–8 are planned and require explicit approval before starting.
+> **Current Stage:** **Phases 1–5 Complete**. Phases 6–7 remain.
 
 ## Phase Overview
 
 | Phase | Name | Key Deliverables | Status |
 | --- | --- | --- | --- |
 | **Phase 1** | Project Skeleton & Scaffolding | Monorepo workspace (`frontend/` + `backend/`), Vite + React + Tailwind CSS, Express + TypeScript, `GET /api/health`, `.env.example`, `.gitignore`, and core documentation. | **Complete** |
-| **Phase 2** | Database Schema & Migrations | Drizzle ORM setup, PostgreSQL connection (Cloud SQL / local), all 12 tables, constraints, and reproducible migrations. | Planned |
-| **Phase 3** | Authentication & RBAC | Firebase Auth (Google Sign-In) on frontend, Firebase Admin SDK verification middleware, `users` role lookup (`owner` / `manager`), owner bootstrap & team access endpoints. | Planned |
-| **Phase 4** | Farms, Flock Batches & Employees | Farm & Breeder Batch CRUD (with Starting Bird Age, Initial Hens/Roosters), Employee roster, soft-deactivation, and Owner-only salary field filtering. | Planned |
-| **Phase 5** | Daily Operations Modules | Attendance (unique per employee/date), Egg Production (hatching/commercial/reject), Feed Consumption (strict `bags` vs `kg`), Sex-wise Mortality, optimistic locking (`409 Conflict`), and audit log writes. | Planned |
-| **Phase 6** | Finance & Settlements *(Owner-Only)* | Expenses, attendance-assisted Monthly Salary Runs, Payments (partial/full with overpayment guard), Voiding, Payment Reversals, and exact integer-paise arithmetic. | Planned |
-| **Phase 7** | Dashboard, Reports & Audit Logs | Role-scoped Dashboard aggregates, Date-Range Reports (`Daily`, `Weekly`, `Monthly`, `Custom`, `Cumulative`) with CSV export, and Owner-only Audit Log viewer. | Planned |
-| **Phase 8** | Testing, Verification & Deployment | Automated calculation & integrity test suite (17 scenarios), end-to-end verification, and production deployment configuration. | Planned |
+| **Phase 2** | Visible UI & Dashboard | Responsive desktop sidebar & mobile bottom-nav shell, Utilitarian Precision light theme, house-wise breakdown, and mobile-first daily log layouts. | **Complete** |
+| **Phase 3** | Auth, RBAC & Database Foundation | Built-in Username + Passcode auth (`scrypt` + JWT), `requireAuth` & `requireOwner` middleware, 12-table Drizzle PostgreSQL schema, `0000_thin_maverick.sql`, and owner bootstrap seed. | **Complete** |
+| **Phase 4** | Core Business Setup | Live CRUD + ACID audit logs + optimistic locking (`409`) for unified Houses, Breeder Batches, Employees (Owner-only), App User Access (with optional Employee Roster auto-add), and Activity & Audit Logs. | **Complete** |
+| **Phase 5** | Daily Farm Operations & Live Dashboard | Live Attendance, Egg Production (with soft-void), Feed Consumption & Inward Feed Stock (`Female`/`Male` + isolated `bags`/`kg`), Female/Male Mortality (with cumulative bounds), Live Dashboard (`GET /api/dashboard`), House Reactivation, custom in-app modals, and human-readable audit logs. | **Complete** |
+| **Phase 6** | Monthly Salaries & Salary Payments *(Owner-Only)* | Attendance-assisted Monthly Employee Salary Runs (`salary_records`), Salary Payments (`payments`) with overpayment protection, voiding, payment reversals, and exact integer-paise arithmetic. *(General expenses excluded — handled in Folio.)* | **Planned** |
+| **Phase 7** | Reports, CSV Export & Deployment | Role-scoped Date-Range Reports (`Daily`, `Weekly`, `Monthly`, `Custom`, `Cumulative`), reconciled CSV exports, automated calculation/integrity tests, and production deployment. | **Planned** |

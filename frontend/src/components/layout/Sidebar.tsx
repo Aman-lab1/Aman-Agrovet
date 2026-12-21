@@ -54,7 +54,7 @@ export function Sidebar() {
             <span className="font-mono font-medium text-status-nominal">OK</span>
           )}
         </div>
-        <p className="mt-1 font-mono text-[11px] text-muted">Phase 3 · Auth &amp; DB</p>
+        <p className="mt-1 font-mono text-[11px] text-muted">Phase 5 · Live Ops</p>
       </div>
     </aside>
   );

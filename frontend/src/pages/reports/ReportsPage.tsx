@@ -7,14 +7,14 @@ export function ReportsPage() {
   return (
     <ModuleShell
       title="Reports & Analytics"
-      subtitle="Date-range operational & financial reports with reconciled CSV export"
+      subtitle="Date-range operational & salary reports with reconciled CSV export"
       connectedPhase="Phase 7"
       primaryActionLabel="Export Reconciled CSV"
       filters={[
         'Preset (Daily / Weekly / Monthly / Custom / Cumulative)',
         'House',
         isOwner
-          ? 'Report Type (Attendance / Eggs / Feed / Mortality / Financial)'
+          ? 'Report Type (Attendance / Eggs / Feed / Mortality / Salaries & Payments)'
           : 'Report Type (Attendance / Eggs / Feed / Mortality)',
       ]}
       columns={[

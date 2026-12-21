@@ -1,7 +1,6 @@
-# Operational & Financial Calculations (Planned)
+# Operational & Financial Calculations
 
-> **Source of Truth:** Derived from [implementation_plan.md](../implementation_plan.md).
-> **Status:** Specification only. Calculation services are **not implemented in Phase 1**.
+> **Status:** Operational calculations (Sections 1–4) are **live** in `backend/src/utils/calculations.ts`, `backend/src/controllers/dashboard.controller.ts`, `eggProduction.controller.ts`, `feedConsumption.controller.ts`, `feedStock.controller.ts`, and `mortality.controller.ts`. Section 5 (Salaries & Salary Payments) is scheduled for **Phase 6**.
 
 All operational and financial aggregates are **record-derived** directly from normalized PostgreSQL rows—never stored as manually incremented counters.
 
@@ -11,19 +10,19 @@ All operational and financial aggregates are **record-derived** directly from no
   $$\text{weeks} = \text{starting\_age\_weeks} + \left\lfloor \frac{D - \text{placement\_date}}{7} \right\rfloor, \quad \text{days} = (D - \text{placement\_date}) \bmod 7$$
   Displayed as `Week X + Yd`.
 
-- **Opening Live Hens / Roosters on Date $D$:**
+- **Opening Live Females / Males on Date $D$:**
   $$\text{opening\_live\_birds}(D) = \text{initial\_count} - \sum \text{mortality strictly before } D$$
-  Computed separately for hens and roosters.
+  Computed separately for `female` and `male` birds; same-day mortality does not subtract from opening live birds for date $D$.
 
 ## 2. Mortality Percentages
 
-- **Daily Mortality %:**
+- **Daily / Period Mortality %:**
   $$\text{Daily Mortality \%} = \frac{\text{daily\_deaths}}{\text{opening\_live\_birds}} \times 100$$
-  Computed separately for hens, roosters, and total. Omitted / marked `N/A` when denominator is `0`.
+  Computed separately for females, males, and total. Displayed as `N/A` when denominator is `0`.
 
 - **Cumulative Mortality %:**
   $$\text{Cumulative Mortality \%} = \frac{\text{cumulative\_deaths}}{\text{initial\_birds}} \times 100$$
-  Cumulative mortality is constrained never to exceed `initial_birds`.
+  Cumulative mortality is enforced inside `db.transaction(...)` never to exceed `initial_females` or `initial_males`.
 
 ## 3. Egg Production Metrics
 
@@ -34,16 +33,18 @@ All operational and financial aggregates are **record-derived** directly from no
   $$\text{HEP \%} = \frac{\text{hatching\_eggs}}{\text{total\_eggs}} \times 100$$
 
 - **Hen-Day Egg Production % (HDEP):**
-  $$\text{HDEP \%} = \frac{\text{total\_eggs}}{\text{opening\_live\_hens}} \times 100$$
+  $$\text{HDEP \%} = \frac{\text{total\_eggs}}{\text{opening\_live\_females}} \times 100$$
 
-## 4. Feed Consumption Isolation
+## 4. Feed Consumption & Stock Isolation
 
-- **Total Feed (Bags):** `SUM(quantity)` where `unit = 'bags'`
-- **Total Feed (Kilograms):** `SUM(quantity)` where `unit = 'kg'`
+- **Total Feed Used (Bags):** `SUM(quantity)` from `feed_consumption_records` where `unit = 'bags'`
+- **Total Feed Used (Kilograms):** `SUM(quantity)` from `feed_consumption_records` where `unit = 'kg'`
+- **Estimated Remaining Stock (per House & Bird Sex):**
+  $$\text{remaining\_bags} = \sum \text{inward\_bags} - \sum \text{used\_bags}, \quad \text{remaining\_kg} = \sum \text{inward\_kg} - \sum \text{used\_kg}$$
 - `bags` and `kg` are **never** automatically converted or summed together.
 
-## 5. Financial Arithmetic (INR ₹)
+## 5. Salary & Payment Arithmetic (INR ₹ — Phase 6)
 
-- Stored in PostgreSQL as `NUMERIC(12, 2)` and computed in TypeScript using **exact integer-paise arithmetic** ($1\text{ INR} = 100\text{ paise}$) to avoid IEEE-754 floating-point drift.
-- **Outstanding Liability:** Derived strictly from active obligations (`expenses` / `salary_records` where `status = 'active'`) minus non-reversed linked `payments` (`is_reversed = false`).
-- **Payment Reversal:** Marks a payment `is_reversed = true` with `reversal_reason`, restoring the outstanding balance without inflating expense totals.
+- Stored in PostgreSQL as `NUMERIC(12, 2)` and computed using **exact integer-paise arithmetic** ($1\text{ INR} = 100\text{ paise}$).
+- **Scope:** Strictly **Monthly Employee Salaries & Salary Payments** (general farm expenses are excluded and managed in **Folio**).
+- **Payment Reversal:** Marks a payment `is_reversed = true` with `reversal_reason`, restoring the outstanding salary balance cleanly.
