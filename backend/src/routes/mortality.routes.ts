@@ -4,7 +4,7 @@ import {
   listMortality,
   updateMortality,
 } from '../controllers/mortality.controller.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireOwner } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -12,6 +12,6 @@ router.use(requireAuth);
 
 router.get('/', listMortality);
 router.post('/', createMortality);
-router.patch('/:id', updateMortality);
+router.patch('/:id', requireOwner, updateMortality);
 
 export default router;

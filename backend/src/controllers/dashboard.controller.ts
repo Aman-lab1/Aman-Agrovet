@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lte } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
 import {
@@ -42,58 +42,11 @@ export async function getDashboard(
 
     const { startDate, endDate } = getDateRangeBounds(range, referenceDate);
 
-    // 1. Active houses & active batches
-    const activeHousesList = await db
-      .select({
-        id: houses.id,
-        houseCode: houses.houseCode,
-        houseName: houses.houseName,
-      })
-      .from(houses)
-      .where(
-        validHouseId
-          ? and(eq(houses.isActive, true), eq(houses.id, validHouseId))
-          : eq(houses.isActive, true),
-      )
-      .orderBy(asc(houses.houseCode), asc(houses.id));
-
     const batchConditions = [eq(flockBatches.status, 'active'), eq(houses.isActive, true)];
     if (validHouseId) {
       batchConditions.push(eq(flockBatches.houseId, validHouseId));
     }
 
-    const activeBatches = await db
-      .select({
-        id: flockBatches.id,
-        houseId: flockBatches.houseId,
-        houseCode: houses.houseCode,
-        houseName: houses.houseName,
-        primarySupervisorName: houses.primarySupervisorName,
-        batchCode: flockBatches.batchCode,
-        placementDate: flockBatches.placementDate,
-        startingAgeWeeks: flockBatches.startingAgeWeeks,
-        initialFemales: flockBatches.initialFemales,
-        initialMales: flockBatches.initialMales,
-      })
-      .from(flockBatches)
-      .innerJoin(houses, eq(flockBatches.houseId, houses.id))
-      .where(and(...batchConditions))
-      .orderBy(asc(houses.houseCode), asc(flockBatches.id));
-
-    // 2. Mortality & culls up to endDate
-    const allMortality = await db
-      .select({
-        batchId: mortalityRecords.batchId,
-        mortalityDate: mortalityRecords.mortalityDate,
-        femalesCount: mortalityRecords.femalesCount,
-        malesCount: mortalityRecords.malesCount,
-        femaleCulls: mortalityRecords.femaleCulls,
-        maleCulls: mortalityRecords.maleCulls,
-      })
-      .from(mortalityRecords)
-      .where(lte(mortalityRecords.mortalityDate, endDate));
-
-    // 3. Egg production in range (all 5 categories, excluding soft-voided)
     const eggConditions = [
       eq(eggProductionRecords.isDeleted, false),
       lte(eggProductionRecords.collectionDate, endDate),
@@ -104,38 +57,106 @@ export async function getDashboard(
     if (validHouseId) {
       eggConditions.push(eq(eggProductionRecords.houseId, validHouseId));
     }
-    const periodEggs = await db
-      .select({
-        houseId: eggProductionRecords.houseId,
-        batchId: eggProductionRecords.batchId,
-        collectionDate: eggProductionRecords.collectionDate,
-        hatchingEggs: eggProductionRecords.hatchingEggs,
-        commercialEggs: eggProductionRecords.commercialEggs,
-        jumboEggs: eggProductionRecords.jumboEggs,
-        crackEggs: eggProductionRecords.crackEggs,
-        kachaEggs: eggProductionRecords.kachaEggs,
-      })
-      .from(eggProductionRecords)
-      .where(and(...eggConditions));
 
-    // 4. Feed consumption in range (kg)
     const feedConditions = [lte(feedConsumptionRecords.feedDate, endDate)];
     if (startDate) {
       feedConditions.push(gte(feedConsumptionRecords.feedDate, startDate));
     }
-    const periodFeed = await db
-      .select({
-        batchId: feedConsumptionRecords.batchId,
-        quantityKg: feedConsumptionRecords.quantityKg,
-      })
-      .from(feedConsumptionRecords)
-      .where(and(...feedConditions));
+    if (validHouseId) {
+      feedConditions.push(eq(feedConsumptionRecords.houseId, validHouseId));
+    }
 
-    // 5 & 6. Remaining HE Stock & Feed Stock via shared single-source-of-truth service
-    const [heStockSummary, feedStockItems] = await Promise.all([
+    // Parallelize independent DB queries
+    const [
+      activeHousesList,
+      activeBatches,
+      periodEggs,
+      periodFeed,
+      heStockSummary,
+      feedStockItems,
+    ] = await Promise.all([
+      db
+        .select({
+          id: houses.id,
+          houseCode: houses.houseCode,
+          houseName: houses.houseName,
+        })
+        .from(houses)
+        .where(
+          validHouseId
+            ? and(eq(houses.isActive, true), eq(houses.id, validHouseId))
+            : eq(houses.isActive, true),
+        )
+        .orderBy(asc(houses.houseCode), asc(houses.id)),
+      db
+        .select({
+          id: flockBatches.id,
+          houseId: flockBatches.houseId,
+          houseCode: houses.houseCode,
+          houseName: houses.houseName,
+          primarySupervisorName: houses.primarySupervisorName,
+          batchCode: flockBatches.batchCode,
+          placementDate: flockBatches.placementDate,
+          startingAgeWeeks: flockBatches.startingAgeWeeks,
+          initialFemales: flockBatches.initialFemales,
+          initialMales: flockBatches.initialMales,
+        })
+        .from(flockBatches)
+        .innerJoin(houses, eq(flockBatches.houseId, houses.id))
+        .where(and(...batchConditions))
+        .orderBy(asc(houses.houseCode), asc(flockBatches.id)),
+      db
+        .select({
+          houseId: eggProductionRecords.houseId,
+          batchId: eggProductionRecords.batchId,
+          collectionDate: eggProductionRecords.collectionDate,
+          hatchingEggs: eggProductionRecords.hatchingEggs,
+          commercialEggs: eggProductionRecords.commercialEggs,
+          jumboEggs: eggProductionRecords.jumboEggs,
+          crackEggs: eggProductionRecords.crackEggs,
+          kachaEggs: eggProductionRecords.kachaEggs,
+        })
+        .from(eggProductionRecords)
+        .where(and(...eggConditions)),
+      db
+        .select({
+          batchId: feedConsumptionRecords.batchId,
+          quantityKg: feedConsumptionRecords.quantityKg,
+        })
+        .from(feedConsumptionRecords)
+        .where(and(...feedConditions)),
       getHeStockSummary({ houseId: validHouseId }),
       getLiveFeedStockByHouseSex({ houseId: validHouseId }),
     ]);
+
+    // Fetch mortality & culls scoped strictly to active batches up to endDate
+    const activeBatchIds = activeBatches.map((b) => b.id);
+    const allMortality =
+      activeBatchIds.length > 0
+        ? await db
+            .select({
+              batchId: mortalityRecords.batchId,
+              mortalityDate: mortalityRecords.mortalityDate,
+              femalesCount: mortalityRecords.femalesCount,
+              malesCount: mortalityRecords.malesCount,
+              femaleCulls: mortalityRecords.femaleCulls,
+              maleCulls: mortalityRecords.maleCulls,
+            })
+            .from(mortalityRecords)
+            .where(
+              and(
+                inArray(mortalityRecords.batchId, activeBatchIds),
+                lte(mortalityRecords.mortalityDate, endDate),
+              ),
+            )
+        : [];
+
+    const mortalityByBatch = new Map<number, typeof allMortality>();
+    for (const m of allMortality) {
+      const list = mortalityByBatch.get(m.batchId);
+      if (list) list.push(m);
+      else mortalityByBatch.set(m.batchId, [m]);
+    }
 
     const totalHeProduced = heStockSummary.totalHeProduced;
     const totalHeDispatched = heStockSummary.totalHeDispatched;
@@ -190,7 +211,7 @@ export async function getDashboard(
 
     // 8. Assemble per-batch metrics & farm-level flock totals
     const batches = activeBatches.map((batch) => {
-      const batchMortality = allMortality.filter((m) => m.batchId === batch.id);
+      const batchMortality = mortalityByBatch.get(batch.id) ?? [];
 
       // Opening live on referenceDate = initial - (mortality + culls) strictly before referenceDate
       const beforeRef = batchMortality.filter((m) => m.mortalityDate < referenceDate);
@@ -287,7 +308,6 @@ export async function getDashboard(
         rejectEggs: rejectTotal,
         rejectTotal,
         totalEggs: batchTotalEggs,
-        feedBags: 0,
         feedKg: Number((kgScaled / 100).toFixed(2)),
       };
     });
@@ -333,14 +353,6 @@ export async function getDashboard(
       },
       feedStockByHouseSex,
       flock: flockSummary,
-      // Kept zeroed for legacy frontend compatibility until Phase B
-      attendance: {
-        totalActiveStaff: 0,
-        present: 0,
-        halfDay: 0,
-        absent: 0,
-        leave: 0,
-      },
       batches,
     });
   } catch (err) {

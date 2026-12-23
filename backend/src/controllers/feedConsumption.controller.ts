@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lt, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
 import {
@@ -87,17 +87,86 @@ export async function listFeedConsumption(
       .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(feedConsumptionRecords.feedDate), desc(feedConsumptionRecords.id));
 
-    // Fetch mortality & culls for openingLiveBirds strictly before feedDate
-    const allMortality = await db
-      .select({
-        batchId: mortalityRecords.batchId,
-        mortalityDate: mortalityRecords.mortalityDate,
-        femalesCount: mortalityRecords.femalesCount,
-        femaleCulls: mortalityRecords.femaleCulls,
-        malesCount: mortalityRecords.malesCount,
-        maleCulls: mortalityRecords.maleCulls,
-      })
-      .from(mortalityRecords);
+    // Fetch mortality & culls scoped to matching batches and strictly before maxFeedDate,
+    // pre-indexed with prefix sums (O((N + M) log M) instead of O(N * M)).
+    const batchIds = Array.from(new Set(rows.map((r) => r.batchId)));
+    const maxFeedDate = rows.reduce<string>(
+      (maxDate, r) => (r.feedDate > maxDate ? r.feedDate : maxDate),
+      '',
+    );
+
+    const depletionPrefixByBatch = new Map<
+      number,
+      Array<{ date: string; cumFemale: number; cumMale: number }>
+    >();
+
+    if (batchIds.length > 0 && maxFeedDate) {
+      const scopedMortality = await db
+        .select({
+          batchId: mortalityRecords.batchId,
+          mortalityDate: mortalityRecords.mortalityDate,
+          femalesCount: mortalityRecords.femalesCount,
+          femaleCulls: mortalityRecords.femaleCulls,
+          malesCount: mortalityRecords.malesCount,
+          maleCulls: mortalityRecords.maleCulls,
+        })
+        .from(mortalityRecords)
+        .where(
+          and(
+            inArray(mortalityRecords.batchId, batchIds),
+            lt(mortalityRecords.mortalityDate, maxFeedDate),
+          ),
+        );
+
+      const byBatchDate = new Map<number, Map<string, { f: number; m: number }>>();
+      for (const m of scopedMortality) {
+        let dateMap = byBatchDate.get(m.batchId);
+        if (!dateMap) {
+          dateMap = new Map<string, { f: number; m: number }>();
+          byBatchDate.set(m.batchId, dateMap);
+        }
+        const curr = dateMap.get(m.mortalityDate) ?? { f: 0, m: 0 };
+        curr.f += m.femalesCount + m.femaleCulls;
+        curr.m += m.malesCount + m.maleCulls;
+        dateMap.set(m.mortalityDate, curr);
+      }
+
+      for (const [bId, dateMap] of byBatchDate.entries()) {
+        const sortedDates = Array.from(dateMap.keys()).sort();
+        let runF = 0;
+        let runM = 0;
+        const prefix = sortedDates.map((d) => {
+          const entry = dateMap.get(d)!;
+          runF += entry.f;
+          runM += entry.m;
+          return { date: d, cumFemale: runF, cumMale: runM };
+        });
+        depletionPrefixByBatch.set(bId, prefix);
+      }
+    }
+
+    const getPriorDepletion = (
+      bId: number,
+      targetDate: string,
+      sex: 'female' | 'male',
+    ): number => {
+      const prefix = depletionPrefixByBatch.get(bId);
+      if (!prefix || prefix.length === 0) return 0;
+      let lo = 0;
+      let hi = prefix.length - 1;
+      let ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (prefix[mid].date < targetDate) {
+          ans = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (ans < 0) return 0;
+      return sex === 'female' ? prefix[ans].cumFemale : prefix[ans].cumMale;
+    };
 
     // Aggregate same-day entries per (batchId, feedDate, birdSex) so multiple entries
     // on the same date (e.g. morning + afternoon) never halve g/bird.
@@ -113,16 +182,7 @@ export async function listFeedConsumption(
       const feedGivenKg = Number(row.quantityKg);
       totalKgCents += Math.round(feedGivenKg * 100);
 
-      const priorDepletion = allMortality
-        .filter((m) => m.batchId === row.batchId && m.mortalityDate < row.feedDate)
-        .reduce(
-          (acc, m) =>
-            acc +
-            (row.birdSex === 'female'
-              ? m.femalesCount + m.femaleCulls
-              : m.malesCount + m.maleCulls),
-          0,
-        );
+      const priorDepletion = getPriorDepletion(row.batchId, row.feedDate, row.birdSex);
 
       const initialBirds =
         row.birdSex === 'female' ? row.initialFemales : row.initialMales;

@@ -5,7 +5,7 @@ import {
   updateEggProduction,
   voidEggProduction,
 } from '../controllers/eggProduction.controller.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireOwner } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -13,7 +13,7 @@ router.use(requireAuth);
 
 router.get('/', listEggProduction);
 router.post('/', createEggProduction);
-router.patch('/:id', updateEggProduction);
-router.patch('/:id/void', voidEggProduction);
+router.patch('/:id', requireOwner, updateEggProduction);
+router.patch('/:id/void', requireOwner, voidEggProduction);
 
 export default router;

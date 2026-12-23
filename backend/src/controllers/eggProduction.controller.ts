@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
 import {
@@ -129,20 +129,79 @@ export async function listEggProduction(
       .where(and(...conditions))
       .orderBy(desc(eggProductionRecords.collectionDate), desc(eggProductionRecords.id));
 
-    // Compute openingLiveFemales strictly before collectionDate (subtracting both mortality & culls)
-    const allMortality = await db
-      .select({
-        batchId: mortalityRecords.batchId,
-        mortalityDate: mortalityRecords.mortalityDate,
-        femalesCount: mortalityRecords.femalesCount,
-        femaleCulls: mortalityRecords.femaleCulls,
-      })
-      .from(mortalityRecords);
+    // Compute openingLiveFemales strictly before collectionDate using a batch-scoped,
+    // date-bounded query and pre-indexed prefix sums (O((N + M) log M) instead of O(N * M)).
+    const batchIds = Array.from(new Set(rows.map((r) => r.batchId)));
+    const maxCollectionDate = rows.reduce<string>(
+      (maxDate, r) => (r.collectionDate > maxDate ? r.collectionDate : maxDate),
+      '',
+    );
+
+    const depletionPrefixByBatch = new Map<
+      number,
+      Array<{ date: string; cumFemaleDepletion: number }>
+    >();
+
+    if (batchIds.length > 0 && maxCollectionDate) {
+      const scopedMortality = await db
+        .select({
+          batchId: mortalityRecords.batchId,
+          mortalityDate: mortalityRecords.mortalityDate,
+          femalesCount: mortalityRecords.femalesCount,
+          femaleCulls: mortalityRecords.femaleCulls,
+        })
+        .from(mortalityRecords)
+        .where(
+          and(
+            inArray(mortalityRecords.batchId, batchIds),
+            lt(mortalityRecords.mortalityDate, maxCollectionDate),
+          ),
+        );
+
+      const byBatchDate = new Map<number, Map<string, number>>();
+      for (const m of scopedMortality) {
+        let dateMap = byBatchDate.get(m.batchId);
+        if (!dateMap) {
+          dateMap = new Map<string, number>();
+          byBatchDate.set(m.batchId, dateMap);
+        }
+        dateMap.set(
+          m.mortalityDate,
+          (dateMap.get(m.mortalityDate) ?? 0) + m.femalesCount + m.femaleCulls,
+        );
+      }
+
+      for (const [bId, dateMap] of byBatchDate.entries()) {
+        const sortedDates = Array.from(dateMap.keys()).sort();
+        let running = 0;
+        const prefix = sortedDates.map((d) => {
+          running += dateMap.get(d) ?? 0;
+          return { date: d, cumFemaleDepletion: running };
+        });
+        depletionPrefixByBatch.set(bId, prefix);
+      }
+    }
+
+    const getFemaleDepletionBefore = (bId: number, targetDate: string): number => {
+      const prefix = depletionPrefixByBatch.get(bId);
+      if (!prefix || prefix.length === 0) return 0;
+      let lo = 0;
+      let hi = prefix.length - 1;
+      let ans = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (prefix[mid].date < targetDate) {
+          ans = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      return ans >= 0 ? prefix[ans].cumFemaleDepletion : 0;
+    };
 
     const records = rows.map((row) => {
-      const depletionBeforeDate = allMortality
-        .filter((m) => m.batchId === row.batchId && m.mortalityDate < row.collectionDate)
-        .reduce((acc, m) => acc + m.femalesCount + m.femaleCulls, 0);
+      const depletionBeforeDate = getFemaleDepletionBefore(row.batchId, row.collectionDate);
       const openingLiveFemales = Math.max(0, row.initialFemales - depletionBeforeDate);
       return {
         ...computeDerivedEggFields(row),

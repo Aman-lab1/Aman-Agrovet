@@ -22,6 +22,13 @@
       "when": 1797870039782,
       "tag": "0002_free_sunset_bain",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798039613276,
+      "tag": "0003_eminent_stranger",
+      "breakpoints": true
     }
   ]
 }

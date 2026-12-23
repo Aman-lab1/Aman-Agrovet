@@ -5,7 +5,7 @@ import {
   listFeedStock,
   updateFeedStock,
 } from '../controllers/feedStock.controller.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireOwner } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -14,6 +14,6 @@ router.use(requireAuth);
 router.get('/summary', getFeedStockSummary);
 router.get('/', listFeedStock);
 router.post('/', createFeedStock);
-router.patch('/:id', updateFeedStock);
+router.patch('/:id', requireOwner, updateFeedStock);
 
 export default router;

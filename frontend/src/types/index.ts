@@ -52,23 +52,6 @@ export interface FlockBatch {
   updatedAt: string;
 }
 
-export interface Employee {
-  id: number;
-  employeeCode: string;
-  fullName: string;
-  phone: string | null;
-  designation: string;
-  assignedHouseId: number | null;
-  assignedHouseName: string | null;
-  joiningDate: string;
-  monthlySalary: string;
-  status: 'active' | 'inactive';
-  deactivatedAt: string | null;
-  version: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface AppUser {
   id: number;
   username: string;
@@ -94,27 +77,6 @@ export interface AuditLogEntry {
   updatedValues: Record<string, unknown> | null;
   reason: string | null;
   createdAt: string;
-}
-
-export type AttendanceStatus = 'present' | 'half_day' | 'absent' | 'leave';
-
-export interface AttendanceRosterItem {
-  id: number;
-  employeeCode: string;
-  fullName: string;
-  designation: string;
-  assignedHouseId: number | null;
-  assignedHouseName: string | null;
-  attendance: {
-    id: number;
-    employeeId: number;
-    houseId: number | null;
-    recordDate: string;
-    status: AttendanceStatus;
-    notes: string | null;
-    version: number;
-    updatedAt: string;
-  } | null;
 }
 
 export interface EggProductionRecord {
@@ -318,7 +280,6 @@ export interface DashboardBatchMetric {
   rejectEggs: number;
   rejectTotal: number;
   totalEggs: number;
-  feedBags: number;
   feedKg: number;
 }
 
@@ -347,13 +308,6 @@ export interface DashboardData {
   };
   feedStockByHouseSex: DashboardFeedStockRow[];
   flock: DashboardFlockSummary;
-  attendance: {
-    totalActiveStaff: number;
-    present: number;
-    halfDay: number;
-    absent: number;
-    leave: number;
-  };
   batches: DashboardBatchMetric[];
 }
 

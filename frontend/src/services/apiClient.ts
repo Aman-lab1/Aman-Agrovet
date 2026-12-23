@@ -1,7 +1,5 @@
 import type {
   AppUser,
-  AttendanceRosterItem,
-  AttendanceStatus,
   AuditLogEntry,
   AuthUser,
   BirdSex,
@@ -12,7 +10,6 @@ import type {
   EggProductionRecord,
   EggSaleRecord,
   EggSalesSummary,
-  Employee,
   FeedConsumptionRecord,
   FeedStockEntry,
   FeedStockSummaryRow,
@@ -324,60 +321,7 @@ export async function closeBatch(
   return data.batch;
 }
 
-// Employees & Users (Owner-Only)
-export async function fetchEmployees(): Promise<Employee[]> {
-  const data = await apiRequest<{ employees: Employee[] }>('/employees');
-  return data.employees;
-}
-
-export async function createEmployee(payload: {
-  employeeCode: string;
-  fullName: string;
-  phone?: string;
-  designation: string;
-  assignedHouseId: number | null;
-  joiningDate: string;
-  monthlySalary: number;
-}): Promise<Employee> {
-  const data = await apiRequest<{ employee: Employee }>('/employees', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-  return data.employee;
-}
-
-export async function updateEmployee(
-  id: number,
-  payload: {
-    employeeCode: string;
-    fullName: string;
-    phone?: string;
-    designation: string;
-    assignedHouseId: number | null;
-    joiningDate: string;
-    monthlySalary: number;
-    version: number;
-    reason?: string;
-  },
-): Promise<Employee> {
-  const data = await apiRequest<{ employee: Employee }>(`/employees/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
-  return data.employee;
-}
-
-export async function deactivateEmployee(
-  id: number,
-  payload: { version: number; reason?: string },
-): Promise<Employee> {
-  const data = await apiRequest<{ employee: Employee }>(`/employees/${id}/deactivate`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
-  return data.employee;
-}
-
+// Users (Owner-Only)
 export async function fetchUsers(): Promise<AppUser[]> {
   const data = await apiRequest<{ users: AppUser[] }>('/users');
   return data.users;
@@ -433,48 +377,7 @@ export async function fetchAuditLogs(params?: {
   return data.auditLogs;
 }
 
-// Phase 5: Attendance
-export async function fetchAttendanceRoster(params: {
-  date: string;
-  houseId?: number;
-}): Promise<{ recordDate: string; roster: AttendanceRosterItem[] }> {
-  const query = new URLSearchParams({ date: params.date });
-  if (params.houseId) query.set('houseId', String(params.houseId));
-  return apiRequest<{ recordDate: string; roster: AttendanceRosterItem[] }>(
-    `/attendance/roster?${query.toString()}`,
-  );
-}
-
-export async function createAttendance(payload: {
-  employeeId: number;
-  houseId?: number | null;
-  recordDate: string;
-  status: AttendanceStatus;
-  notes?: string;
-}): Promise<void> {
-  await apiRequest('/attendance', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function updateAttendance(
-  id: number,
-  payload: {
-    status: AttendanceStatus;
-    houseId?: number | null;
-    notes?: string;
-    version: number;
-    reason: string;
-  },
-): Promise<void> {
-  await apiRequest(`/attendance/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
-}
-
-// Phase 5: Egg Production
+// Egg Production
 export async function fetchEggProduction(params?: {
   houseId?: number;
   batchId?: number;
