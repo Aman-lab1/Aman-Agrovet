@@ -1,13 +1,17 @@
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowRight,
   Building2,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Egg,
+  HeartPulse,
   Loader2,
   PackagePlus,
   Truck,
+  Wheat,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -88,6 +92,11 @@ export function AddDataPage() {
   const [savingDaily, setSavingDaily] = useState(false);
   const [dailyFeedback, setDailyFeedback] = useState<FeedbackBanner | null>(null);
   const [duplicateConflictMsg, setDuplicateConflictMsg] = useState<string | null>(null);
+  const [sanityWarnings, setSanityWarnings] = useState<string[] | null>(null);
+  const [savedToast, setSavedToast] = useState<{
+    headline: string;
+    details: string[];
+  } | null>(null);
 
   // Block 2: Feed Received / Restock state
   const [stockHouseId, setStockHouseId] = useState<string>('');
@@ -147,10 +156,11 @@ export function AddDataPage() {
     void loadContext(dailyDate);
   }, [dailyDate, loadContext]);
 
-  // Keep Block 2 default house aligned with top house selector
+  // Keep Block 2 & Block 3 default house aligned with top house selector
   useEffect(() => {
     if (selectedHouseId) {
       setStockHouseId(selectedHouseId);
+      setSaleHouseId(selectedHouseId);
     }
   }, [selectedHouseId]);
 
@@ -178,9 +188,15 @@ export function AddDataPage() {
   const crackPlusKacha = crackVal + kachaVal;
   const totalEggsLive = heVal + comPlusJumbo + crackPlusKacha;
 
-  // Live Feed g/bird previews
+  // Live Feed g/bird previews & 1-line sticky summary numbers
   const femaleKgNum = parseNonNegFloat(femaleFeedKg);
   const maleKgNum = parseNonNegFloat(maleFeedKg);
+  const totalFeedLiveKg = Math.max(0, femaleKgNum) + Math.max(0, maleKgNum);
+  const totalDeadLive =
+    Math.max(0, parseNonNegInt(femaleMortality)) +
+    Math.max(0, parseNonNegInt(femaleCulls)) +
+    Math.max(0, parseNonNegInt(maleMortality)) +
+    Math.max(0, parseNonNegInt(maleCulls));
   const femaleGramsPerBird =
     femaleKgNum > 0 && openingLiveFemales > 0
       ? ((femaleKgNum * 1000) / openingLiveFemales).toFixed(1)
@@ -210,10 +226,12 @@ export function AddDataPage() {
     );
   }, [dashboard, stockHouseNum]);
 
-  // Block 1 Submit (Atomic single transaction with duplicate-entry guard)
-  const submitDailyProduction = async (allowDuplicate: boolean) => {
+  // Block 1 Submit (Atomic single transaction with pre-save sanity check & duplicate-entry guard)
+  const submitDailyProduction = async (allowDuplicate: boolean, skipSanityCheck = false) => {
     setDailyFeedback(null);
     setDuplicateConflictMsg(null);
+    setSanityWarnings(null);
+    setSavedToast(null);
 
     if (!activeBatch) {
       setDailyFeedback({
@@ -248,7 +266,7 @@ export function AddDataPage() {
     ) {
       setDailyFeedback({
         type: 'error',
-        message: 'Mortality, cull, and egg counts must be whole numbers ≥ 0.',
+        message: 'Dead/cull and egg counts must be whole numbers ≥ 0.',
       });
       return;
     }
@@ -273,9 +291,33 @@ export function AddDataPage() {
     if (!hasDepletion && !hasEggs && !hasFemaleFeed && !hasMaleFeed) {
       setDailyFeedback({
         type: 'error',
-        message: 'Enter at least one Mortality/Cull, Egg, or Feed value before saving.',
+        message: 'Enter at least one Dead/Cull, Egg, or Feed value before saving.',
       });
       return;
+    }
+
+    // Pre-save sanity check for extreme outlier typos
+    if (!skipSanityCheck) {
+      const warnings: string[] = [];
+      if (hasEggs && openingLiveFemales > 0 && he > openingLiveFemales * 1.1) {
+        warnings.push(
+          `Hatching Eggs (${formatNumber(he)}) is more than 110% of today's live females (${formatNumber(openingLiveFemales)}).`,
+        );
+      }
+      if (hasFemaleFeed && openingLiveFemales > 0 && fFeed > openingLiveFemales * 0.35) {
+        warnings.push(
+          `Female Feed (${fFeed.toFixed(1)} kg) is over 350 g/bird for ${formatNumber(openingLiveFemales)} live females.`,
+        );
+      }
+      if (hasMaleFeed && openingLiveMales > 0 && mFeed > openingLiveMales * 0.35) {
+        warnings.push(
+          `Male Feed (${mFeed.toFixed(1)} kg) is over 350 g/bird for ${formatNumber(openingLiveMales)} live males.`,
+        );
+      }
+      if (warnings.length > 0) {
+        setSanityWarnings(warnings);
+        return;
+      }
     }
 
     setSavingDaily(true);
@@ -320,15 +362,20 @@ export function AddDataPage() {
       const details: string[] = [];
       if (hasDepletion) {
         details.push(
-          `Depletion saved (F: ${fMort} mort / ${fCull} cull, M: ${mMort} mort / ${mCull} cull)`,
+          `Dead/Culls: F ${fMort}/${fCull} · M ${mMort}/${mCull}`,
         );
       }
       if (hasEggs) {
         const total = he + com + jumbo + crack + kacha;
-        details.push(`Eggs saved (${formatNumber(total)} total · ${formatNumber(he)} HE)`);
+        details.push(`Eggs: ${formatNumber(total)} total (${formatNumber(he)} HE)`);
       }
-      if (hasFemaleFeed) details.push(`Female feed saved (${fFeed.toFixed(2)} kg)`);
-      if (hasMaleFeed) details.push(`Male feed saved (${mFeed.toFixed(2)} kg)`);
+      if (hasFemaleFeed) details.push(`Female Feed: ${fFeed.toFixed(1)} kg`);
+      if (hasMaleFeed) details.push(`Male Feed: ${mFeed.toFixed(1)} kg`);
+
+      const summaryParts: string[] = [];
+      if (hasEggs) summaryParts.push(`${formatNumber(he)} HE`);
+      if (hasFemaleFeed || hasMaleFeed) summaryParts.push(`${(fFeed + mFeed).toFixed(0)} kg feed`);
+      if (hasDepletion) summaryParts.push(`${fMort + fCull + mMort + mCull} dead/cull`);
 
       setFemaleMortality('');
       setFemaleCulls('');
@@ -342,9 +389,8 @@ export function AddDataPage() {
       setFemaleFeedKg('');
       setMaleFeedKg('');
       setDailyNotes('');
-      setDailyFeedback({
-        type: 'success',
-        message: `Daily production saved for ${activeBatch.houseName} (${dailyDate}).`,
+      setSavedToast({
+        headline: `Saved for ${activeBatch.houseName}${summaryParts.length > 0 ? ` · ${summaryParts.join(' · ')}` : ''}`,
         details,
       });
 
@@ -365,7 +411,7 @@ export function AddDataPage() {
 
   const handleSaveDailyProduction = async (e: FormEvent) => {
     e.preventDefault();
-    await submitDailyProduction(false);
+    await submitDailyProduction(false, false);
   };
 
   // Block 2 Submit: Feed Received / Restock
@@ -497,7 +543,7 @@ export function AddDataPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 pb-8">
+    <div className="mx-auto max-w-2xl space-y-4 pb-24 lg:pb-8">
       {/* Page Header */}
       <div className="flex items-center justify-between gap-3">
         <div>
@@ -518,6 +564,42 @@ export function AddDataPage() {
 
       <RefreshingBar active={refreshing} />
 
+      {/* Bold Full-Width Post-Save Confirmation Card */}
+      {savedToast && (
+        <div
+          role="status"
+          className="rounded-xl border border-primary bg-primary p-4 text-white shadow-md"
+        >
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-white" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-base font-bold leading-snug">{savedToast.headline}</p>
+              {savedToast.details.length > 0 && (
+                <p className="mt-1 font-mono text-xs text-white/90">
+                  {savedToast.details.join(' · ')}
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Link
+                  to="/"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-bold text-primary shadow-sm transition-opacity hover:opacity-95"
+                >
+                  <span>View on Dashboard</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setSavedToast(null)}
+                  className="inline-flex min-h-[40px] items-center rounded-lg border border-white/30 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Sticky-Friendly House Selector */}
       <section className="rounded-xl border border-border bg-surface p-4 shadow-sm">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
@@ -530,6 +612,7 @@ export function AddDataPage() {
           onChange={(e) => {
             setSelectedHouseId(e.target.value);
             setDailyFeedback(null);
+            setDuplicateConflictMsg(null);
           }}
           disabled={initialLoading || houses.length === 0}
           className="mt-2 min-h-[48px] w-full rounded-lg border border-border bg-background px-3.5 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -571,7 +654,7 @@ export function AddDataPage() {
                 1. Daily Production
               </h2>
               <p className="text-[11px] text-muted">
-                Mortality &amp; Culls · 5 Egg Categories · Feed Given (kg)
+                Dead &amp; Weak Birds · 5 Egg Types · Feed Given (kg)
               </p>
             </div>
           </div>
@@ -583,8 +666,8 @@ export function AddDataPage() {
         </button>
 
         {openDaily && (
-          <form onSubmit={handleSaveDailyProduction} className="space-y-5 border-t border-border p-4">
-            {/* Date + Read-Only Flock Age & Opening Live Birds */}
+          <form onSubmit={handleSaveDailyProduction} className="space-y-4 border-t border-border p-4">
+            {/* Date + Read-Only Flock Age & Live Birds Today */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label
@@ -597,7 +680,10 @@ export function AddDataPage() {
                   id="daily-date"
                   type="date"
                   value={dailyDate}
-                  onChange={(e) => setDailyDate(e.target.value)}
+                  onChange={(e) => {
+                    setDailyDate(e.target.value);
+                    setDuplicateConflictMsg(null);
+                  }}
                   required
                   className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 text-sm font-mono text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
@@ -611,7 +697,7 @@ export function AddDataPage() {
                   </span>
                 </div>
                 <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/70 pt-1.5">
-                  <span className="text-[11px] font-medium text-muted">Opening Live Birds</span>
+                  <span className="text-[11px] font-medium text-muted">Live Birds Today</span>
                   <span className="font-mono text-xs font-semibold text-foreground">
                     F: {formatNumber(openingLiveFemales)} · M: {formatNumber(openingLiveMales)}
                   </span>
@@ -625,15 +711,23 @@ export function AddDataPage() {
               </div>
             )}
 
-            {/* Depletion (Sex-Wise) */}
-            <div className="space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
-                Depletion (Mortality &amp; Culls)
-              </h3>
+            {/* Mini-Card 1: Dead & Weak Birds (Red-Tinted) */}
+            <div className="space-y-3 rounded-xl border border-red-200 bg-red-50/45 p-3.5">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-100 text-status-alert">
+                  <HeartPulse className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-status-alert">
+                    Dead &amp; Weak Birds
+                  </h3>
+                  <p className="text-[11px] text-muted">Leave blank or 0 if none today</p>
+                </div>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="f-mort" className="block text-xs font-medium text-foreground">
-                    Female Mortality
+                  <label htmlFor="f-mort" className="block text-xs font-semibold text-foreground">
+                    Female Dead
                   </label>
                   <input
                     id="f-mort"
@@ -644,12 +738,12 @@ export function AddDataPage() {
                     placeholder="0"
                     value={femaleMortality}
                     onChange={(e) => setFemaleMortality(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-red-200/80 bg-surface px-3 font-mono text-base text-foreground focus:border-status-alert focus:outline-none focus:ring-2 focus:ring-status-alert/20"
                   />
                 </div>
                 <div>
-                  <label htmlFor="f-cull" className="block text-xs font-medium text-foreground">
-                    Female Culls
+                  <label htmlFor="f-cull" className="block text-xs font-semibold text-foreground">
+                    Female Cull
                   </label>
                   <input
                     id="f-cull"
@@ -660,12 +754,12 @@ export function AddDataPage() {
                     placeholder="0"
                     value={femaleCulls}
                     onChange={(e) => setFemaleCulls(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-red-200/80 bg-surface px-3 font-mono text-base text-foreground focus:border-status-alert focus:outline-none focus:ring-2 focus:ring-status-alert/20"
                   />
                 </div>
                 <div>
-                  <label htmlFor="m-mort" className="block text-xs font-medium text-foreground">
-                    Male Mortality
+                  <label htmlFor="m-mort" className="block text-xs font-semibold text-foreground">
+                    Male Dead
                   </label>
                   <input
                     id="m-mort"
@@ -676,12 +770,12 @@ export function AddDataPage() {
                     placeholder="0"
                     value={maleMortality}
                     onChange={(e) => setMaleMortality(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-red-200/80 bg-surface px-3 font-mono text-base text-foreground focus:border-status-alert focus:outline-none focus:ring-2 focus:ring-status-alert/20"
                   />
                 </div>
                 <div>
-                  <label htmlFor="m-cull" className="block text-xs font-medium text-foreground">
-                    Male Culls
+                  <label htmlFor="m-cull" className="block text-xs font-semibold text-foreground">
+                    Male Cull
                   </label>
                   <input
                     id="m-cull"
@@ -692,53 +786,54 @@ export function AddDataPage() {
                     placeholder="0"
                     value={maleCulls}
                     onChange={(e) => setMaleCulls(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-red-200/80 bg-surface px-3 font-mono text-base text-foreground focus:border-status-alert focus:outline-none focus:ring-2 focus:ring-status-alert/20"
                   />
                 </div>
               </div>
             </div>
 
-            {/* Eggs Collected (5 Inputs) */}
-            <div className="space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
-                Eggs Collected
-              </h3>
-
-              {/* Live Auto-Calculated Total Eggs Banner */}
-              <div className="rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs font-semibold text-primary">Total Eggs</span>
-                  <span className="font-mono text-xl font-bold text-primary">
-                    {formatNumber(totalEggsLive)}
-                  </span>
+            {/* Mini-Card 2: Eggs Collected (Green-Tinted, HE Prominent) */}
+            <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/[0.04] p-3.5">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                  <Egg className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-primary">
+                    Eggs Collected
+                  </h3>
+                  <p className="text-[11px] text-muted">Enter Hatching Eggs (HE) first</p>
                 </div>
-                <p className="mt-1 font-mono text-[11px] text-muted">
-                  (Com+Jumbo: {formatNumber(comPlusJumbo)} | Crack+Kacha:{' '}
-                  {formatNumber(crackPlusKacha)} | HD%:{' '}
-                  {formatPercent(totalEggsLive, openingLiveFemales)} | HE%:{' '}
-                  {formatPercent(heVal, totalEggsLive)})
-                </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                <div className="col-span-2 sm:col-span-1">
-                  <label htmlFor="egg-he" className="block text-xs font-semibold text-foreground">
-                    Hatching (HE)
-                  </label>
-                  <input
-                    id="egg-he"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    step={1}
-                    placeholder="0"
-                    value={hatchingEggs}
-                    onChange={(e) => setHatchingEggs(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                  />
-                </div>
+              {/* Prominent Hatching Eggs (HE) Input First */}
+              <div className="rounded-lg border-2 border-primary/40 bg-surface p-3">
+                <label
+                  htmlFor="egg-he"
+                  className="flex items-center justify-between text-xs font-bold text-primary"
+                >
+                  <span>Hatching Eggs (HE)</span>
+                  <span className="font-mono text-[11px] font-semibold">
+                    HE%: {formatPercent(heVal, totalEggsLive)}
+                  </span>
+                </label>
+                <input
+                  id="egg-he"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  step={1}
+                  placeholder="0"
+                  value={hatchingEggs}
+                  onChange={(e) => setHatchingEggs(e.target.value)}
+                  className="mt-1.5 min-h-[48px] w-full rounded-lg border border-primary/35 bg-background px-3 font-mono text-lg font-bold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/25"
+                />
+              </div>
+
+              {/* Other 4 Egg Types */}
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="egg-com" className="block text-xs font-medium text-foreground">
+                  <label htmlFor="egg-com" className="block text-xs font-semibold text-foreground">
                     Commercial
                   </label>
                   <input
@@ -750,11 +845,11 @@ export function AddDataPage() {
                     placeholder="0"
                     value={commercialEggs}
                     onChange={(e) => setCommercialEggs(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-surface px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                   />
                 </div>
                 <div>
-                  <label htmlFor="egg-jumbo" className="block text-xs font-medium text-foreground">
+                  <label htmlFor="egg-jumbo" className="block text-xs font-semibold text-foreground">
                     Jumbo
                   </label>
                   <input
@@ -766,11 +861,11 @@ export function AddDataPage() {
                     placeholder="0"
                     value={jumboEggs}
                     onChange={(e) => setJumboEggs(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-surface px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                   />
                 </div>
                 <div>
-                  <label htmlFor="egg-crack" className="block text-xs font-medium text-foreground">
+                  <label htmlFor="egg-crack" className="block text-xs font-semibold text-foreground">
                     Crack
                   </label>
                   <input
@@ -782,11 +877,11 @@ export function AddDataPage() {
                     placeholder="0"
                     value={crackEggs}
                     onChange={(e) => setCrackEggs(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-surface px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                   />
                 </div>
                 <div>
-                  <label htmlFor="egg-kacha" className="block text-xs font-medium text-foreground">
+                  <label htmlFor="egg-kacha" className="block text-xs font-semibold text-foreground">
                     Kacha
                   </label>
                   <input
@@ -798,28 +893,64 @@ export function AddDataPage() {
                     placeholder="0"
                     value={kachaEggs}
                     onChange={(e) => setKachaEggs(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-surface px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                   />
+                </div>
+              </div>
+
+              {/* Clean Stacked Live Egg Summary */}
+              <div className="grid grid-cols-3 gap-2 rounded-lg border border-primary/20 bg-surface p-2.5 text-center">
+                <div>
+                  <p className="text-[11px] font-medium text-muted">Total Eggs</p>
+                  <p className="mt-0.5 font-mono text-base font-bold text-primary">
+                    {formatNumber(totalEggsLive)}
+                  </p>
+                </div>
+                <div className="border-x border-border/70 px-1">
+                  <p className="text-[11px] font-medium text-muted">Com + Jumbo</p>
+                  <p className="mt-0.5 font-mono text-sm font-bold text-foreground">
+                    {formatNumber(comPlusJumbo)}
+                  </p>
+                  <p className="text-[10px] text-muted">
+                    Reject: {formatNumber(crackPlusKacha)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-muted">HD %</p>
+                  <p className="mt-0.5 font-mono text-sm font-bold text-foreground">
+                    {formatPercent(totalEggsLive, openingLiveFemales)}
+                  </p>
+                  <p className="text-[10px] text-primary font-medium">
+                    HE%: {formatPercent(heVal, totalEggsLive)}
+                  </p>
                 </div>
               </div>
             </div>
 
-            {/* Feed Given (kg) */}
-            <div className="space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
-                Feed Given (kg)
-              </h3>
+            {/* Mini-Card 3: Feed Given (Amber-Tinted) */}
+            <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/55 p-3.5">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-amber-800">
+                  <Wheat className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-amber-900">
+                    Feed Given (kg)
+                  </h3>
+                  <p className="text-[11px] text-muted">Daily feed weight in kilograms</p>
+                </div>
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="feed-female-kg"
-                      className="block text-xs font-medium text-foreground"
+                      className="block text-xs font-semibold text-foreground"
                     >
                       Female Feed (kg)
                     </label>
                     {femaleGramsPerBird && (
-                      <span className="font-mono text-[11px] font-medium text-primary">
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
                         {femaleGramsPerBird} g/bird
                       </span>
                     )}
@@ -833,7 +964,7 @@ export function AddDataPage() {
                     placeholder="0.00"
                     value={femaleFeedKg}
                     onChange={(e) => setFemaleFeedKg(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-amber-200/90 bg-surface px-3 font-mono text-base text-foreground focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                   />
                 </div>
 
@@ -841,12 +972,12 @@ export function AddDataPage() {
                   <div className="flex items-center justify-between">
                     <label
                       htmlFor="feed-male-kg"
-                      className="block text-xs font-medium text-foreground"
+                      className="block text-xs font-semibold text-foreground"
                     >
                       Male Feed (kg)
                     </label>
                     {maleGramsPerBird && (
-                      <span className="font-mono text-[11px] font-medium text-primary">
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
                         {maleGramsPerBird} g/bird
                       </span>
                     )}
@@ -860,7 +991,7 @@ export function AddDataPage() {
                     placeholder="0.00"
                     value={maleFeedKg}
                     onChange={(e) => setMaleFeedKg(e.target.value)}
-                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-base text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-amber-200/90 bg-surface px-3 font-mono text-base text-foreground focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                   />
                 </div>
               </div>
@@ -902,7 +1033,7 @@ export function AddDataPage() {
                   <button
                     type="button"
                     disabled={savingDaily}
-                    onClick={() => void submitDailyProduction(true)}
+                    onClick={() => void submitDailyProduction(true, true)}
                     className="inline-flex min-h-[40px] items-center justify-center rounded-md bg-status-warning px-3.5 py-1.5 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     Save Anyway (Add Extra Entry)
@@ -947,10 +1078,10 @@ export function AddDataPage() {
             </span>
             <div>
               <h2 className="font-display text-sm font-bold text-foreground">
-                2. Feed Received / Restock
+                2. Feed Truck Received (kg)
               </h2>
               <p className="text-[11px] text-muted">
-                Log incoming feed in kg by House &amp; Bird Sex
+                Log incoming feed delivery in kg by House &amp; Bird Sex
               </p>
             </div>
           </div>
@@ -1100,10 +1231,10 @@ export function AddDataPage() {
             </span>
             <div>
               <h2 className="font-display text-sm font-bold text-foreground">
-                3. Egg Sell / HE Dispatch
+                3. Hatching Eggs Sent Out (HE)
               </h2>
               <p className="text-[11px] text-muted">
-                Dispatch Hatching Eggs (HE) to hatchery / buyer
+                Record Hatching Eggs dispatched to hatchery / buyer
               </p>
             </div>
           </div>
@@ -1158,7 +1289,7 @@ export function AddDataPage() {
 
             <div>
               <label htmlFor="sale-qty" className="block text-xs font-semibold text-foreground">
-                Hatching Eggs Taken (HE)
+                Hatching Eggs Sent Out (HE)
               </label>
               <input
                 id="sale-qty"
@@ -1226,11 +1357,90 @@ export function AddDataPage() {
               className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               {savingSale && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-              <span>{savingSale ? 'Saving HE Dispatch...' : 'Save HE Dispatch'}</span>
+              <span>{savingSale ? 'Saving...' : 'Save Hatching Eggs Sent Out'}</span>
             </button>
           </form>
         )}
       </section>
+
+      {/* Mobile Sticky Bottom Save Bar for Block 1 (Daily Production) */}
+      {openDaily && activeBatch && (
+        <div className="fixed inset-x-0 bottom-[64px] z-20 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-4 py-2.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur lg:hidden">
+          <div className="min-w-0">
+            <p className="truncate font-mono text-xs font-bold text-foreground">
+              HE: {formatNumber(heVal)} · Feed: {totalFeedLiveKg.toFixed(0)} kg · Dead:{' '}
+              {formatNumber(totalDeadLive)}
+            </p>
+            <p className="truncate text-[11px] text-muted">{activeBatch.houseName}</p>
+          </div>
+          <button
+            type="button"
+            disabled={savingDaily}
+            onClick={() => void submitDailyProduction(false, false)}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:opacity-50"
+          >
+            {savingDaily && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+            <span>{savingDaily ? 'Saving...' : 'Save'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Pre-Save Sanity Confirmation Modal (Extreme Outlier Guard) */}
+      {sanityWarnings && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/45 px-4"
+          onClick={() => setSanityWarnings(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sanity-check-title"
+            className="w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-800">
+                <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2
+                  id="sanity-check-title"
+                  className="font-display text-base font-bold text-foreground"
+                >
+                  Please Double-Check These Numbers
+                </h2>
+                <p className="mt-1 text-xs text-muted">
+                  One or more values look unusually high for today&apos;s flock size:
+                </p>
+              </div>
+            </div>
+
+            <ul className="mt-3.5 space-y-2 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs font-medium text-foreground">
+              {sanityWarnings.map((warning, idx) => (
+                <li key={idx}>• {warning}</li>
+              ))}
+            </ul>
+
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setSanityWarnings(null)}
+                className="min-h-[44px] rounded-lg border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground hover:bg-surface"
+              >
+                Go Back &amp; Check
+              </button>
+              <button
+                type="button"
+                disabled={savingDaily}
+                onClick={() => void submitDailyProduction(false, true)}
+                className="min-h-[44px] rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary-hover disabled:opacity-50"
+              >
+                Yes, Numbers Are Correct — Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

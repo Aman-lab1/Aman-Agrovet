@@ -27,6 +27,25 @@ import type {
 import { frontendEnv } from '../utils/env';
 
 const AUTH_TOKEN_KEY = 'aman_agrovet_auth_token';
+const REQUEST_TIMEOUT_MS = 15_000;
+const MAX_GET_RETRIES = 2;
+const GET_RETRY_DELAYS_MS = [400, 900];
+const HOUSES_CACHE_TTL_MS = 5 * 60_000;
+
+type UnauthorizedHandler = () => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+let housesCache: { data: House[]; expiresAt: number } | null = null;
+let housesInFlight: Promise<House[]> | null = null;
+
+export function registerUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+export function invalidateHousesCache(): void {
+  housesCache = null;
+  housesInFlight = null;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -48,40 +67,131 @@ export function setStoredAuthToken(token: string): void {
 
 export function clearStoredAuthToken(): void {
   localStorage.removeItem(AUTH_TOKEN_KEY);
+  invalidateHousesCache();
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiError(
+        408,
+        'Connection timed out on slow network. Please check your signal and try again.',
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }
 
 async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getStoredAuthToken();
-  const headers = new Headers(options.headers);
-  headers.set('Accept', 'application/json');
+  const method = (options.method ?? 'GET').toUpperCase();
+  const isSafeGet = method === 'GET';
+  const maxAttempts = isSafeGet ? MAX_GET_RETRIES + 1 : 1;
 
-  if (options.body && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const token = getStoredAuthToken();
+    const headers = new Headers(options.headers);
+    headers.set('Accept', 'application/json');
 
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-
-  const response = await fetch(`${frontendEnv.apiBaseUrl}${path}`, {
-    ...options,
-    headers,
-  });
-
-  if (!response.ok) {
-    let message = `Request failed with status ${response.status}`;
-    try {
-      const body = (await response.json()) as { message?: string };
-      if (body?.message) {
-        message = body.message;
-      }
-    } catch {
-      // Ignore non-JSON error body
+    if (options.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
     }
-    throw new ApiError(response.status, message);
+
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    let response: Response;
+    try {
+      response = await fetchWithTimeout(`${frontendEnv.apiBaseUrl}${path}`, {
+        ...options,
+        headers,
+      });
+    } catch (err) {
+      const canRetry = isSafeGet && attempt < maxAttempts - 1;
+      if (canRetry) {
+        await sleep(GET_RETRY_DELAYS_MS[attempt] ?? 800);
+        continue;
+      }
+      if (err instanceof ApiError) throw err;
+      throw new ApiError(
+        0,
+        typeof navigator !== 'undefined' && !navigator.onLine
+          ? 'You are offline. Reconnect to the internet and try again.'
+          : 'Network error — could not reach the server. Please try again.',
+      );
+    }
+
+    if (!response.ok) {
+      if (isSafeGet && isRetryableStatus(response.status) && attempt < maxAttempts - 1) {
+        await sleep(GET_RETRY_DELAYS_MS[attempt] ?? 800);
+        continue;
+      }
+
+      let message = `Request failed with status ${response.status}`;
+      try {
+        const body = (await response.json()) as { message?: string };
+        if (body?.message) {
+          message = body.message;
+        }
+      } catch {
+        // Ignore non-JSON error body
+      }
+
+      if (response.status === 401 && !path.startsWith('/auth/login')) {
+        clearStoredAuthToken();
+        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+          window.history.replaceState(null, '', '/login');
+        }
+        unauthorizedHandler?.();
+        throw new ApiError(401, 'Your session expired. Please sign in again.');
+      }
+
+      throw new ApiError(response.status, message);
+    }
+
+    return (await response.json()) as T;
   }
 
-  return (await response.json()) as T;
+  throw new ApiError(0, 'Network request failed after retries.');
 }
 
 // Health & Auth
@@ -102,9 +212,26 @@ export async function fetchCurrentUser(): Promise<AuthUser> {
 }
 
 // Houses & Batches
-export async function fetchHouses(): Promise<House[]> {
-  const data = await apiRequest<{ houses: House[] }>('/houses');
-  return data.houses;
+export async function fetchHouses(options?: { forceRefresh?: boolean }): Promise<House[]> {
+  const now = Date.now();
+  if (!options?.forceRefresh && housesCache && housesCache.expiresAt > now) {
+    return housesCache.data;
+  }
+  if (!options?.forceRefresh && housesInFlight) {
+    return housesInFlight;
+  }
+
+  const req = apiRequest<{ houses: House[] }>('/houses')
+    .then((data) => {
+      housesCache = { data: data.houses, expiresAt: Date.now() + HOUSES_CACHE_TTL_MS };
+      return data.houses;
+    })
+    .finally(() => {
+      housesInFlight = null;
+    });
+
+  housesInFlight = req;
+  return req;
 }
 
 export async function createHouse(payload: {
@@ -117,6 +244,7 @@ export async function createHouse(payload: {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+  invalidateHousesCache();
   return data.house;
 }
 
@@ -136,6 +264,7 @@ export async function updateHouse(
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
+  invalidateHousesCache();
   return data.house;
 }
 
@@ -147,6 +276,7 @@ export async function deactivateHouse(
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
+  invalidateHousesCache();
   return data.house;
 }
 
@@ -158,6 +288,7 @@ export async function reactivateHouse(
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
+  invalidateHousesCache();
   return data.house;
 }
 

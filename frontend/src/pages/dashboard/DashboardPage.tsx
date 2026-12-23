@@ -28,9 +28,11 @@ const PRESETS: { id: DashboardRange; label: string }[] = [
 type EggCardKey = 'total' | 'hatching' | 'commercial' | 'reject';
 
 export function DashboardPage() {
-  const { isOwner } = useAuth();
+  const { user, isOwner } = useAuth();
   const [range, setRange] = useState<DashboardRange>('today');
-  const [selectedHouseId, setSelectedHouseId] = useState<string>('all');
+  const [selectedHouseId, setSelectedHouseId] = useState<string>(() =>
+    !isOwner && user?.defaultHouseId ? String(user.defaultHouseId) : 'all',
+  );
   const [houses, setHouses] = useState<House[]>([]);
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);

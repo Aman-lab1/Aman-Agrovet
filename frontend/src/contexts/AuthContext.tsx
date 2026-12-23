@@ -4,6 +4,7 @@ import {
   fetchCurrentUser,
   getStoredAuthToken,
   loginWithPasscode,
+  registerUnauthorizedHandler,
   setStoredAuthToken,
 } from '../services/apiClient';
 import type { AuthUser } from '../types';
@@ -22,6 +23,15 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+
+  useEffect(() => {
+    registerUnauthorizedHandler(() => {
+      setUser(null);
+    });
+    return () => {
+      registerUnauthorizedHandler(null);
+    };
+  }, []);
 
   useEffect(() => {
     const token = getStoredAuthToken();

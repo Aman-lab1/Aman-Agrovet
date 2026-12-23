@@ -1,4 +1,4 @@
-import { Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { BrandLogo } from '../../components/common/BrandLogo';
 import { useAuth } from '../../contexts/AuthContext';
@@ -7,6 +7,7 @@ export function LoginPage() {
   const { login } = useAuth();
   const [username, setUsername] = useState('');
   const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,15 +66,29 @@ export function LoginPage() {
             <label htmlFor="login-passcode" className="block text-xs font-semibold text-foreground">
               Passcode
             </label>
-            <input
-              id="login-passcode"
-              type="password"
-              autoComplete="current-password"
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              placeholder="Enter your passcode"
-              className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-background px-3.5 py-2 font-mono text-sm text-foreground transition-all duration-200 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-            />
+            <div className="relative mt-1.5">
+              <input
+                id="login-passcode"
+                type={showPasscode ? 'text' : 'password'}
+                autoComplete="current-password"
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+                placeholder="Enter your passcode"
+                className="min-h-[48px] w-full rounded-md border border-border bg-background py-2 pl-3.5 pr-12 font-mono text-sm text-foreground transition-all duration-200 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPasscode((prev) => !prev)}
+                aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                className="absolute right-1 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-md text-muted transition-colors hover:text-foreground"
+              >
+                {showPasscode ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
 
           <button
