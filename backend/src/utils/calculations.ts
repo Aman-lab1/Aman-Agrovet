@@ -1,9 +1,25 @@
+const IST_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/**
+ * Returns today's calendar date (YYYY-MM-DD) in Indian Standard Time (Asia/Kolkata).
+ * Ensures entries between 00:00 and 05:30 IST never roll back to yesterday on UTC servers.
+ */
 export function getTodayIsoDate(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return IST_DATE_FORMATTER.format(new Date());
+}
+
+/**
+ * Shifts an ISO YYYY-MM-DD date string by deltaDays (positive or negative) using UTC math.
+ */
+export function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + deltaDays);
+  return d.toISOString().slice(0, 10);
 }
 
 export function calculateFlockAge(

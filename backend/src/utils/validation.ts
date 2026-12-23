@@ -1,4 +1,5 @@
 import { HttpError } from '../middleware/errorHandler.js';
+import { getTodayIsoDate } from './calculations.js';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -12,6 +13,38 @@ export function assertIsoDate(raw: unknown, fieldName: string): string {
     throw new HttpError(400, `${fieldName} is not a valid calendar date.`);
   }
   return value;
+}
+
+export function assertNotFutureDate(isoDate: string, fieldName: string): void {
+  const todayIst = getTodayIsoDate();
+  if (isoDate > todayIst) {
+    throw new HttpError(
+      400,
+      `${fieldName} (${isoDate}) cannot be in the future (today is ${todayIst}).`,
+    );
+  }
+}
+
+export function assertOnOrAfterHousingDate(
+  isoDate: string,
+  housingDate: string,
+  fieldName: string,
+): void {
+  if (isoDate < housingDate) {
+    throw new HttpError(
+      400,
+      `${fieldName} (${isoDate}) cannot be before the batch housing date (${housingDate}).`,
+    );
+  }
+}
+
+export function assertActiveBatch(batch: { status: string; batchCode: string }): void {
+  if (batch.status !== 'active') {
+    throw new HttpError(
+      400,
+      `Batch ${batch.batchCode} is ${batch.status}. New entries can only be logged for active batches.`,
+    );
+  }
 }
 
 export function parseOptionalIsoDate(raw: unknown, fieldName: string): string | null {

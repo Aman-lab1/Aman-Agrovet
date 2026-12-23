@@ -1,8 +1,7 @@
-import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lte } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
 import {
-  eggProductionRecords,
   eggSales,
   flockBatches,
   houses,
@@ -10,8 +9,11 @@ import {
 } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
+import { getHeStockSummary } from '../services/inventory.service.js';
 import {
   assertIsoDate,
+  assertNotFutureDate,
+  assertOnOrAfterHousingDate,
   assertSafeInt,
   parseOptionalIsoDate,
   sanitizeOptionalText,
@@ -99,84 +101,10 @@ export async function getEggSalesSummary(
   try {
     const houseId = req.query.houseId ? Number(req.query.houseId) : null;
     const batchId = req.query.batchId ? Number(req.query.batchId) : null;
-    const validHouseId =
-      houseId && Number.isInteger(houseId) && houseId > 0 ? houseId : null;
-    const validBatchId =
-      batchId && Number.isInteger(batchId) && batchId > 0 ? batchId : null;
-
-    if (validBatchId) {
-      // Batch-specific lifetime summary (supports both active and closed batches)
-      const prodConditions = [
-        eq(eggProductionRecords.isDeleted, false),
-        eq(eggProductionRecords.batchId, validBatchId),
-      ];
-      if (validHouseId) {
-        prodConditions.push(eq(eggProductionRecords.houseId, validHouseId));
-      }
-
-      const [prodTotals] = await db
-        .select({
-          totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
-        })
-        .from(eggProductionRecords)
-        .where(and(...prodConditions));
-
-      const salesConditions = [eq(eggSales.batchId, validBatchId)];
-      if (validHouseId) salesConditions.push(eq(eggSales.houseId, validHouseId));
-
-      const [salesTotals] = await db
-        .select({
-          totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
-        })
-        .from(eggSales)
-        .where(and(...salesConditions));
-
-      const totalHeProduced = Number(prodTotals?.totalHeProduced ?? 0);
-      const totalHeDispatched = Number(salesTotals?.totalHeDispatched ?? 0);
-      res.status(200).json({
-        totalHeProduced,
-        totalHeDispatched,
-        remainingHeStock: totalHeProduced - totalHeDispatched,
-      });
-      return;
-    }
-
-    // Live farm/house summary: active batches only (excludes closed historical batches)
-    const prodConditions = [
-      eq(eggProductionRecords.isDeleted, false),
-      eq(flockBatches.status, 'active'),
-    ];
-    if (validHouseId) {
-      prodConditions.push(eq(eggProductionRecords.houseId, validHouseId));
-    }
-
-    const [prodTotals] = await db
-      .select({
-        totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
-      })
-      .from(eggProductionRecords)
-      .innerJoin(flockBatches, eq(eggProductionRecords.batchId, flockBatches.id))
-      .where(and(...prodConditions));
-
-    const salesConditions = [eq(flockBatches.status, 'active')];
-    if (validHouseId) salesConditions.push(eq(eggSales.houseId, validHouseId));
-
-    const [salesTotals] = await db
-      .select({
-        totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
-      })
-      .from(eggSales)
-      .innerJoin(flockBatches, eq(eggSales.batchId, flockBatches.id))
-      .where(and(...salesConditions));
-
-    const totalHeProduced = Number(prodTotals?.totalHeProduced ?? 0);
-    const totalHeDispatched = Number(salesTotals?.totalHeDispatched ?? 0);
-
-    res.status(200).json({
-      totalHeProduced,
-      totalHeDispatched,
-      remainingHeStock: totalHeProduced - totalHeDispatched,
-    });
+    const includeClosed =
+      req.query.includeClosed === 'true' || req.query.includeClosed === '1';
+    const summary = await getHeStockSummary({ houseId, batchId, includeClosed });
+    res.status(200).json(summary);
   } catch (err) {
     next(err);
   }
@@ -190,6 +118,7 @@ export async function createEggSale(
   try {
     const actor = req.user!;
     const saleDate = assertIsoDate(req.body?.saleDate, 'saleDate');
+    assertNotFutureDate(saleDate, 'Dispatch date');
     const requestedHouseId = parseOptionalPositiveInt(req.body?.houseId, 'houseId');
     const requestedBatchId = parseOptionalPositiveInt(req.body?.batchId, 'batchId');
     const quantity = parsePositiveInt(req.body?.quantity, 'quantity');
@@ -209,6 +138,7 @@ export async function createEggSale(
             id: flockBatches.id,
             houseId: flockBatches.houseId,
             batchCode: flockBatches.batchCode,
+            placementDate: flockBatches.placementDate,
             houseName: houses.houseName,
           })
           .from(flockBatches)
@@ -222,6 +152,8 @@ export async function createEggSale(
         if (houseId !== null && houseId !== batch.houseId) {
           throw new HttpError(400, 'Selected batch does not belong to the selected house.');
         }
+        // Closed batches are intentionally allowed here for post-close cold-room dispatches
+        assertOnOrAfterHousingDate(saleDate, batch.placementDate, 'Dispatch date');
         houseId = batch.houseId;
         houseName = batch.houseName;
         batchCode = batch.batchCode;
@@ -297,6 +229,9 @@ export async function updateEggSale(
     const version = Number(req.body?.version);
     const saleDate =
       req.body?.saleDate !== undefined ? assertIsoDate(req.body.saleDate, 'saleDate') : undefined;
+    if (saleDate !== undefined) {
+      assertNotFutureDate(saleDate, 'Dispatch date');
+    }
     const quantity =
       req.body?.quantity !== undefined ? parsePositiveInt(req.body.quantity, 'quantity') : undefined;
     const requestedHouseId =

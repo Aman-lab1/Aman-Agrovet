@@ -1,15 +1,17 @@
-import { and, asc, eq, gte, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, lte } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
 import {
   eggProductionRecords,
-  eggSales,
   feedConsumptionRecords,
-  feedStockEntries,
   flockBatches,
   houses,
   mortalityRecords,
 } from '../db/schema/index.js';
+import {
+  getHeStockSummary,
+  getLiveFeedStockByHouseSex,
+} from '../services/inventory.service.js';
 import {
   calculateFlockAge,
   getDateRangeBounds,
@@ -106,6 +108,7 @@ export async function getDashboard(
       .select({
         houseId: eggProductionRecords.houseId,
         batchId: eggProductionRecords.batchId,
+        collectionDate: eggProductionRecords.collectionDate,
         hatchingEggs: eggProductionRecords.hatchingEggs,
         commercialEggs: eggProductionRecords.commercialEggs,
         jumboEggs: eggProductionRecords.jumboEggs,
@@ -128,83 +131,26 @@ export async function getDashboard(
       .from(feedConsumptionRecords)
       .where(and(...feedConditions));
 
-    // 5. Remaining HE Stock (live active batches only — excludes closed historical batches)
-    const heProdConditions = [
-      eq(eggProductionRecords.isDeleted, false),
-      eq(flockBatches.status, 'active'),
-    ];
-    if (validHouseId) {
-      heProdConditions.push(eq(eggProductionRecords.houseId, validHouseId));
-    }
-    const [heProdRow] = await db
-      .select({
-        totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
-      })
-      .from(eggProductionRecords)
-      .innerJoin(flockBatches, eq(eggProductionRecords.batchId, flockBatches.id))
-      .where(and(...heProdConditions));
+    // 5 & 6. Remaining HE Stock & Feed Stock via shared single-source-of-truth service
+    const [heStockSummary, feedStockItems] = await Promise.all([
+      getHeStockSummary({ houseId: validHouseId }),
+      getLiveFeedStockByHouseSex({ houseId: validHouseId }),
+    ]);
 
-    const heSalesConditions = [eq(flockBatches.status, 'active')];
-    if (validHouseId) {
-      heSalesConditions.push(eq(eggSales.houseId, validHouseId));
-    }
-    const [heSalesRow] = await db
-      .select({
-        totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
-      })
-      .from(eggSales)
-      .innerJoin(flockBatches, eq(eggSales.batchId, flockBatches.id))
-      .where(and(...heSalesConditions));
+    const totalHeProduced = heStockSummary.totalHeProduced;
+    const totalHeDispatched = heStockSummary.totalHeDispatched;
+    const remainingHeStock = heStockSummary.remainingHeStock;
 
-    const totalHeProduced = Number(heProdRow?.totalHeProduced ?? 0);
-    const totalHeDispatched = Number(heSalesRow?.totalHeDispatched ?? 0);
-    const remainingHeStock = totalHeProduced - totalHeDispatched;
-
-    // 6. Remaining Feed Stock (kg) by House & Bird Sex (excluding closed historical batches)
-    const allInwardFeed = await db
-      .select({
-        houseId: feedStockEntries.houseId,
-        birdSex: feedStockEntries.birdSex,
-        quantityKg: feedStockEntries.quantityKg,
-      })
-      .from(feedStockEntries);
-
-    const allUsedFeed = await db
-      .select({
-        houseId: feedConsumptionRecords.houseId,
-        birdSex: feedConsumptionRecords.birdSex,
-        quantityKg: feedConsumptionRecords.quantityKg,
-      })
-      .from(feedConsumptionRecords)
-      .innerJoin(flockBatches, eq(feedConsumptionRecords.batchId, flockBatches.id))
-      .where(ne(flockBatches.status, 'closed'));
-
-    const feedStockByHouseSex = activeHousesList.flatMap((house) =>
-      (['female', 'male'] as const).map((birdSex) => {
-        let inwardKgCents = 0;
-        for (const r of allInwardFeed) {
-          if (r.houseId === house.id && r.birdSex === birdSex) {
-            inwardKgCents += Math.round(Number(r.quantityKg) * 100);
-          }
-        }
-        let usedKgCents = 0;
-        for (const r of allUsedFeed) {
-          if (r.houseId === house.id && r.birdSex === birdSex) {
-            usedKgCents += Math.round(Number(r.quantityKg) * 100);
-          }
-        }
-        return {
-          houseId: house.id,
-          houseCode: house.houseCode,
-          houseName: house.houseName,
-          birdSex,
-          hasInwardEntries: inwardKgCents > 0,
-          inwardKg: Number((inwardKgCents / 100).toFixed(2)),
-          usedKg: Number((usedKgCents / 100).toFixed(2)),
-          remainingKg: Number(((inwardKgCents - usedKgCents) / 100).toFixed(2)),
-        };
-      }),
-    );
+    const feedStockByHouseSex = feedStockItems.map((item) => ({
+      houseId: item.houseId,
+      houseCode: item.houseCode,
+      houseName: item.houseName,
+      birdSex: item.birdSex,
+      hasInwardEntries: item.hasInwardEntries,
+      inwardKg: item.inwardKg,
+      usedKg: item.usedKg,
+      remainingKg: item.remainingKg ?? 0,
+    }));
 
     // 7. House-wise Egg Breakdown
     const eggsByHouse = activeHousesList.map((house) => {
@@ -274,8 +220,20 @@ export async function getDashboard(
       const periodFemaleCulls = periodMort.reduce((acc, m) => acc + m.femaleCulls, 0);
       const periodMaleCulls = periodMort.reduce((acc, m) => acc + m.maleCulls, 0);
 
-      // Eggs
+      // Eggs + Period Hen-Days (sum of daily opening live females across each distinct recorded day)
       const batchEggs = periodEggs.filter((e) => e.batchId === batch.id);
+      const distinctEggDates = new Set<string>();
+      for (const e of batchEggs) {
+        distinctEggDates.add(e.collectionDate);
+      }
+      let periodHenDays = 0;
+      for (const eggDate of distinctEggDates) {
+        const depletionBeforeDay = batchMortality
+          .filter((m) => m.mortalityDate < eggDate)
+          .reduce((acc, m) => acc + m.femalesCount + m.femaleCulls, 0);
+        periodHenDays += Math.max(0, batch.initialFemales - depletionBeforeDay);
+      }
+
       const hatchingEggs = batchEggs.reduce((acc, e) => acc + e.hatchingEggs, 0);
       const commercialEggs = batchEggs.reduce((acc, e) => acc + e.commercialEggs, 0);
       const jumboEggs = batchEggs.reduce((acc, e) => acc + e.jumboEggs, 0);
@@ -303,6 +261,7 @@ export async function getDashboard(
         flockAgeLabel: flockAge.label,
         openingLiveFemales,
         openingLiveMales,
+        periodHenDays,
         currentLiveFemales: Math.max(
           0,
           batch.initialFemales - (cumulativeFemaleDeaths + cumulativeFemaleCulls),
@@ -336,6 +295,7 @@ export async function getDashboard(
     const flockSummary = {
       openingLiveFemales: batches.reduce((acc, b) => acc + b.openingLiveFemales, 0),
       openingLiveMales: batches.reduce((acc, b) => acc + b.openingLiveMales, 0),
+      periodHenDays: batches.reduce((acc, b) => acc + b.periodHenDays, 0),
       currentLiveFemales: batches.reduce((acc, b) => acc + b.currentLiveFemales, 0),
       currentLiveMales: batches.reduce((acc, b) => acc + b.currentLiveMales, 0),
       periodFemaleMortality: batches.reduce((acc, b) => acc + b.periodFemaleDeaths, 0),

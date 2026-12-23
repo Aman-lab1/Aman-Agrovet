@@ -7,6 +7,7 @@ import { db, pool } from './index.js';
 import {
   auditLogs,
   eggProductionRecords,
+  eggSales,
   feedConsumptionRecords,
   flockBatches,
   houses,
@@ -518,6 +519,31 @@ async function main(): Promise<void> {
       throw new Error('Post-insert DB egg sum verification failed. Rolling back transaction.');
     }
 
+    // 8b. For closed historical batches with HE production and zero dispatch rows,
+    // insert a matching closing reconciliation dispatch row so Remaining HE Stock = 0.
+    let reconciledHeDispatched = 0;
+    if (batch1.status === 'closed' && dbEggs.he > 0) {
+      const [existingSalesCount] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(eggSales)
+        .where(eq(eggSales.batchId, batch1.id));
+
+      if (Number(existingSalesCount?.count ?? 0) === 0) {
+        await tx.insert(eggSales).values({
+          saleDate: batch1.closedDate ?? lastRow.dateIso,
+          houseId: house1.id,
+          batchId: batch1.id,
+          quantity: dbEggs.he,
+          vehicleNumber: null,
+          buyerParty: 'Historical Bulk Dispatch',
+          notes: 'Historical bulk dispatch — pre-app import',
+          version: 1,
+          createdBy: owner.id,
+        });
+        reconciledHeDispatched = dbEggs.he;
+      }
+    }
+
     // 9. Audit log entry
     await tx.insert(auditLogs).values({
       actorUserId: owner.id,
@@ -536,6 +562,7 @@ async function main(): Promise<void> {
         feedRows: feedInserts.length,
         totalEggs: parsedTotals.totalEggs,
         hatchingEggs: parsedTotals.hatchingEggs,
+        reconciledHeDispatched,
       },
       reason: 'One-time historical Excel import (Batch -1 Laying Record.xlsx)',
     });

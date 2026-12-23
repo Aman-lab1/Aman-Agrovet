@@ -5,7 +5,10 @@ import { flockBatches, houses, mortalityRecords } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
 import {
+  assertActiveBatch,
   assertIsoDate,
+  assertNotFutureDate,
+  assertOnOrAfterHousingDate,
   assertSafeInt,
   parseOptionalIsoDate,
   sanitizeOptionalText,
@@ -96,6 +99,7 @@ export async function createMortality(
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
     const mortalityDate = assertIsoDate(req.body?.mortalityDate, 'mortalityDate');
+    assertNotFutureDate(mortalityDate, 'Mortality date');
     const femaleMortality = parseNonNegativeInt(
       req.body?.femaleMortality ?? req.body?.femalesCount,
       'femaleMortality',
@@ -125,6 +129,8 @@ export async function createMortality(
           id: flockBatches.id,
           houseId: flockBatches.houseId,
           batchCode: flockBatches.batchCode,
+          status: flockBatches.status,
+          placementDate: flockBatches.placementDate,
           houseName: houses.houseName,
           initialFemales: flockBatches.initialFemales,
           initialMales: flockBatches.initialMales,
@@ -137,6 +143,8 @@ export async function createMortality(
       if (!batch) {
         throw new HttpError(404, 'Selected flock batch not found.');
       }
+      assertActiveBatch(batch);
+      assertOnOrAfterHousingDate(mortalityDate, batch.placementDate, 'Mortality date');
 
       const [totals] = await tx
         .select({

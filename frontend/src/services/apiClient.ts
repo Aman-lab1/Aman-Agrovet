@@ -5,6 +5,8 @@ import type {
   AuditLogEntry,
   AuthUser,
   BirdSex,
+  DailyProductionPayload,
+  DailyProductionResponse,
   DashboardData,
   DashboardRange,
   EggProductionRecord,
@@ -378,6 +380,15 @@ export async function createEggProduction(payload: {
   return data.record;
 }
 
+export async function createDailyProduction(
+  payload: DailyProductionPayload,
+): Promise<DailyProductionResponse> {
+  return apiRequest<DailyProductionResponse>('/daily-production', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function updateEggProduction(
   id: number,
   payload: {
@@ -618,10 +629,12 @@ export async function fetchEggSales(params?: {
 export async function fetchEggSalesSummary(params?: {
   houseId?: number;
   batchId?: number;
+  includeClosed?: boolean;
 }): Promise<EggSalesSummary> {
   const query = new URLSearchParams();
   if (params?.houseId) query.set('houseId', String(params.houseId));
   if (params?.batchId) query.set('batchId', String(params.batchId));
+  if (params?.includeClosed) query.set('includeClosed', 'true');
   const qs = query.toString();
   return apiRequest<EggSalesSummary>(`/egg-sales/summary${qs ? `?${qs}` : ''}`);
 }

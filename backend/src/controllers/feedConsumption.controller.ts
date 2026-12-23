@@ -10,7 +10,10 @@ import {
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
 import {
+  assertActiveBatch,
   assertIsoDate,
+  assertNotFutureDate,
+  assertOnOrAfterHousingDate,
   assertSafeDecimalKg,
   parseOptionalIsoDate,
   sanitizeOptionalText,
@@ -96,6 +99,15 @@ export async function listFeedConsumption(
       })
       .from(mortalityRecords);
 
+    // Aggregate same-day entries per (batchId, feedDate, birdSex) so multiple entries
+    // on the same date (e.g. morning + afternoon) never halve g/bird.
+    const dailyKgCentsByKey = new Map<string, number>();
+    for (const row of rows) {
+      const key = `${row.batchId}:${row.feedDate}:${row.birdSex}`;
+      const prev = dailyKgCentsByKey.get(key) ?? 0;
+      dailyKgCentsByKey.set(key, prev + Math.round(Number(row.quantityKg) * 100));
+    }
+
     let totalKgCents = 0;
     const records = rows.map((row) => {
       const feedGivenKg = Number(row.quantityKg);
@@ -115,7 +127,9 @@ export async function listFeedConsumption(
       const initialBirds =
         row.birdSex === 'female' ? row.initialFemales : row.initialMales;
       const openingLiveBirds = Math.max(0, initialBirds - priorDepletion);
-      const gramsPerBird = computeGramsPerBird(feedGivenKg, openingLiveBirds);
+      const dayKey = `${row.batchId}:${row.feedDate}:${row.birdSex}`;
+      const dailyTotalKg = (dailyKgCentsByKey.get(dayKey) ?? Math.round(feedGivenKg * 100)) / 100;
+      const gramsPerBird = computeGramsPerBird(dailyTotalKg, openingLiveBirds);
 
       return {
         id: row.id,
@@ -159,6 +173,7 @@ export async function createFeedConsumption(
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
     const feedDate = assertIsoDate(req.body?.feedDate, 'feedDate');
+    assertNotFutureDate(feedDate, 'Feed date');
     const birdSex = parseBirdSex(req.body?.birdSex) ?? 'female';
     const feedType =
       sanitizeOptionalText(req.body?.feedType, 'feedType', 80) ?? 'Breeder Feed';
@@ -175,6 +190,8 @@ export async function createFeedConsumption(
           id: flockBatches.id,
           houseId: flockBatches.houseId,
           batchCode: flockBatches.batchCode,
+          status: flockBatches.status,
+          placementDate: flockBatches.placementDate,
           houseName: houses.houseName,
           initialFemales: flockBatches.initialFemales,
           initialMales: flockBatches.initialMales,
@@ -187,6 +204,8 @@ export async function createFeedConsumption(
       if (!batch) {
         throw new HttpError(404, 'Selected flock batch not found.');
       }
+      assertActiveBatch(batch);
+      assertOnOrAfterHousingDate(feedDate, batch.placementDate, 'Feed date');
 
       const [prior] = await tx
         .select({

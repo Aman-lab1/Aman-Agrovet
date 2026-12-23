@@ -1,9 +1,11 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
-import { flockBatches, houses } from '../db/schema/index.js';
+import { flockBatches, houses, mortalityRecords } from '../db/schema/index.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
+import { getTodayIsoDate } from '../utils/calculations.js';
+import { assertIsoDate, assertNotFutureDate } from '../utils/validation.js';
 
 export async function listBatches(_req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -57,8 +59,9 @@ export async function createBatch(req: Request, res: Response, next: NextFunctio
       throw new HttpError(400, 'Valid house is required.');
     }
     if (!batchCode || !placementDate) {
-      throw new HttpError(400, 'Batch code and placement date are required.');
+      throw new HttpError(400, 'Batch code and housing date are required.');
     }
+    assertIsoDate(placementDate, 'Housing date');
     if (!Number.isInteger(startingAgeWeeks) || startingAgeWeeks < 0) {
       throw new HttpError(400, 'Starting bird age (weeks) is required and must be >= 0.');
     }
@@ -140,8 +143,9 @@ export async function updateBatch(req: Request, res: Response, next: NextFunctio
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() || null : null;
 
     if (!batchCode || !placementDate) {
-      throw new HttpError(400, 'Batch code and placement date are required.');
+      throw new HttpError(400, 'Batch code and housing date are required.');
     }
+    assertIsoDate(placementDate, 'Housing date');
     if (!Number.isInteger(startingAgeWeeks) || startingAgeWeeks < 0) {
       throw new HttpError(400, 'Starting bird age (weeks) must be >= 0.');
     }
@@ -160,6 +164,30 @@ export async function updateBatch(req: Request, res: Response, next: NextFunctio
         .limit(1);
       if (!existing) {
         throw new HttpError(404, 'Flock batch not found.');
+      }
+
+      const [depletionTotals] = await tx
+        .select({
+          totalFemaleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.femalesCount} + ${mortalityRecords.femaleCulls}), 0)::int`,
+          totalMaleDepletion: sql<number>`COALESCE(SUM(${mortalityRecords.malesCount} + ${mortalityRecords.maleCulls}), 0)::int`,
+        })
+        .from(mortalityRecords)
+        .where(eq(mortalityRecords.batchId, id));
+
+      const recordedFemaleDepletion = Number(depletionTotals?.totalFemaleDepletion ?? 0);
+      const recordedMaleDepletion = Number(depletionTotals?.totalMaleDepletion ?? 0);
+
+      if (initialFemales < recordedFemaleDepletion) {
+        throw new HttpError(
+          400,
+          `Initial female count (${initialFemales}) cannot be lower than already-recorded cumulative female depletion (${recordedFemaleDepletion}).`,
+        );
+      }
+      if (initialMales < recordedMaleDepletion) {
+        throw new HttpError(
+          400,
+          `Initial male count (${initialMales}) cannot be lower than already-recorded cumulative male depletion (${recordedMaleDepletion}).`,
+        );
       }
 
       const [row] = await tx
@@ -222,8 +250,9 @@ export async function closeBatch(req: Request, res: Response, next: NextFunction
     const version = Number(req.body?.version);
     const closedDate =
       typeof req.body?.closedDate === 'string' && req.body.closedDate.trim()
-        ? req.body.closedDate.trim()
-        : new Date().toISOString().slice(0, 10);
+        ? assertIsoDate(req.body.closedDate, 'Closed date')
+        : getTodayIsoDate();
+    assertNotFutureDate(closedDate, 'Closed date');
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() || null : null;
 
     if (!Number.isInteger(id) || id <= 0) {

@@ -10,7 +10,10 @@ import {
 import { HttpError } from '../middleware/errorHandler.js';
 import { writeAuditLog } from '../services/audit.service.js';
 import {
+  assertActiveBatch,
   assertIsoDate,
+  assertNotFutureDate,
+  assertOnOrAfterHousingDate,
   assertSafeInt,
   parseOptionalIsoDate,
   sanitizeOptionalText,
@@ -162,6 +165,7 @@ export async function createEggProduction(
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
     const collectionDate = assertIsoDate(req.body?.collectionDate, 'collectionDate');
+    assertNotFutureDate(collectionDate, 'Collection date');
     const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
@@ -176,6 +180,8 @@ export async function createEggProduction(
           id: flockBatches.id,
           houseId: flockBatches.houseId,
           batchCode: flockBatches.batchCode,
+          status: flockBatches.status,
+          placementDate: flockBatches.placementDate,
           houseName: houses.houseName,
         })
         .from(flockBatches)
@@ -186,6 +192,8 @@ export async function createEggProduction(
       if (!batch) {
         throw new HttpError(404, 'Selected flock batch not found.');
       }
+      assertActiveBatch(batch);
+      assertOnOrAfterHousingDate(collectionDate, batch.placementDate, 'Collection date');
 
       const [row] = await tx
         .insert(eggProductionRecords)

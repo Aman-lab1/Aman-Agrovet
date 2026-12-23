@@ -14,14 +14,13 @@ import { Link } from 'react-router-dom';
 import { AddPageSkeleton, RefreshingBar } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
 import {
-  createEggProduction,
+  ApiError,
+  createDailyProduction,
   createEggSale,
-  createFeedConsumption,
   createFeedStock,
   fetchDashboard,
   fetchEggSalesSummary,
   fetchHouses,
-  createMortality,
 } from '../../services/apiClient';
 import type {
   BirdSex,
@@ -88,6 +87,7 @@ export function AddDataPage() {
   const [dailyNotes, setDailyNotes] = useState('');
   const [savingDaily, setSavingDaily] = useState(false);
   const [dailyFeedback, setDailyFeedback] = useState<FeedbackBanner | null>(null);
+  const [duplicateConflictMsg, setDuplicateConflictMsg] = useState<string | null>(null);
 
   // Block 2: Feed Received / Restock state
   const [stockHouseId, setStockHouseId] = useState<string>('');
@@ -210,10 +210,10 @@ export function AddDataPage() {
     );
   }, [dashboard, stockHouseNum]);
 
-  // Block 1 Submit
-  const handleSaveDailyProduction = async (e: FormEvent) => {
-    e.preventDefault();
+  // Block 1 Submit (Atomic single transaction with duplicate-entry guard)
+  const submitDailyProduction = async (allowDuplicate: boolean) => {
     setDailyFeedback(null);
+    setDuplicateConflictMsg(null);
 
     if (!activeBatch) {
       setDailyFeedback({
@@ -279,121 +279,93 @@ export function AddDataPage() {
     }
 
     setSavingDaily(true);
-    const notesTrimmed = dailyNotes.trim() || undefined;
-    const successes: string[] = [];
-    const failures: string[] = [];
+    try {
+      await createDailyProduction({
+        batchId: activeBatch.id,
+        entryDate: dailyDate,
+        allowDuplicate,
+        notes: dailyNotes.trim() || undefined,
+        ...(hasDepletion
+          ? {
+              depletion: {
+                femaleMortality: fMort,
+                femaleCulls: fCull,
+                maleMortality: mMort,
+                maleCulls: mCull,
+                reasonCategory: 'Daily Log',
+              },
+            }
+          : {}),
+        ...(hasEggs
+          ? {
+              eggs: {
+                hatchingEggs: he,
+                commercialEggs: com,
+                jumboEggs: jumbo,
+                crackEggs: crack,
+                kachaEggs: kacha,
+              },
+            }
+          : {}),
+        ...(hasFemaleFeed || hasMaleFeed
+          ? {
+              feed: {
+                ...(hasFemaleFeed ? { femaleKg: fFeed } : {}),
+                ...(hasMaleFeed ? { maleKg: mFeed } : {}),
+              },
+            }
+          : {}),
+      });
 
-    if (hasDepletion) {
-      try {
-        await createMortality({
-          batchId: activeBatch.id,
-          mortalityDate: dailyDate,
-          femaleMortality: fMort,
-          femaleCulls: fCull,
-          maleMortality: mMort,
-          maleCulls: mCull,
-          reasonCategory: 'Daily Log',
-          notes: notesTrimmed,
-        });
-        successes.push(
+      const details: string[] = [];
+      if (hasDepletion) {
+        details.push(
           `Depletion saved (F: ${fMort} mort / ${fCull} cull, M: ${mMort} mort / ${mCull} cull)`,
         );
-        setFemaleMortality('');
-        setFemaleCulls('');
-        setMaleMortality('');
-        setMaleCulls('');
-      } catch (err) {
-        failures.push(
-          `Mortality/Culls: ${err instanceof Error ? err.message : 'Failed to save'}`,
-        );
       }
-    }
-
-    if (hasEggs) {
-      try {
+      if (hasEggs) {
         const total = he + com + jumbo + crack + kacha;
-        await createEggProduction({
-          batchId: activeBatch.id,
-          collectionDate: dailyDate,
-          hatchingEggs: he,
-          commercialEggs: com,
-          jumboEggs: jumbo,
-          crackEggs: crack,
-          kachaEggs: kacha,
-          notes: notesTrimmed,
-        });
-        successes.push(`Eggs saved (${formatNumber(total)} total · ${formatNumber(he)} HE)`);
-        setHatchingEggs('');
-        setCommercialEggs('');
-        setJumboEggs('');
-        setCrackEggs('');
-        setKachaEggs('');
-      } catch (err) {
-        failures.push(`Eggs: ${err instanceof Error ? err.message : 'Failed to save'}`);
+        details.push(`Eggs saved (${formatNumber(total)} total · ${formatNumber(he)} HE)`);
       }
-    }
+      if (hasFemaleFeed) details.push(`Female feed saved (${fFeed.toFixed(2)} kg)`);
+      if (hasMaleFeed) details.push(`Male feed saved (${mFeed.toFixed(2)} kg)`);
 
-    if (hasFemaleFeed) {
-      try {
-        await createFeedConsumption({
-          batchId: activeBatch.id,
-          feedDate: dailyDate,
-          birdSex: 'female',
-          feedType: 'Female Breeder Feed',
-          quantityKg: fFeed,
-          notes: notesTrimmed,
-        });
-        successes.push(`Female feed saved (${fFeed.toFixed(2)} kg)`);
-        setFemaleFeedKg('');
-      } catch (err) {
-        failures.push(
-          `Female Feed: ${err instanceof Error ? err.message : 'Failed to save'}`,
-        );
-      }
-    }
-
-    if (hasMaleFeed) {
-      try {
-        await createFeedConsumption({
-          batchId: activeBatch.id,
-          feedDate: dailyDate,
-          birdSex: 'male',
-          feedType: 'Male Breeder Feed',
-          quantityKg: mFeed,
-          notes: notesTrimmed,
-        });
-        successes.push(`Male feed saved (${mFeed.toFixed(2)} kg)`);
-        setMaleFeedKg('');
-      } catch (err) {
-        failures.push(`Male Feed: ${err instanceof Error ? err.message : 'Failed to save'}`);
-      }
-    }
-
-    if (failures.length === 0) {
+      setFemaleMortality('');
+      setFemaleCulls('');
+      setMaleMortality('');
+      setMaleCulls('');
+      setHatchingEggs('');
+      setCommercialEggs('');
+      setJumboEggs('');
+      setCrackEggs('');
+      setKachaEggs('');
+      setFemaleFeedKg('');
+      setMaleFeedKg('');
       setDailyNotes('');
       setDailyFeedback({
         type: 'success',
         message: `Daily production saved for ${activeBatch.houseName} (${dailyDate}).`,
-        details: successes,
+        details,
       });
-    } else if (successes.length > 0) {
-      setDailyFeedback({
-        type: 'partial',
-        message: 'Partially saved — please review the failed item(s) below and retry.',
-        details: [...successes.map((s) => `✓ ${s}`), ...failures.map((f) => `✕ ${f}`)],
-      });
-    } else {
-      setDailyFeedback({
-        type: 'error',
-        message: 'Could not save daily production.',
-        details: failures,
-      });
-    }
 
-    if (successes.length > 0) {
       await loadContext(dailyDate);
+    } catch (err) {
+      if (err instanceof ApiError && err.statusCode === 409) {
+        setDuplicateConflictMsg(err.message);
+      } else {
+        setDailyFeedback({
+          type: 'error',
+          message: err instanceof Error ? err.message : 'Could not save daily production.',
+        });
+      }
+    } finally {
+      setSavingDaily(false);
     }
-    setSavingDaily(false);
+  };
+
+  const handleSaveDailyProduction = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitDailyProduction(false);
   };
 
   // Block 2 Submit: Feed Received / Restock
@@ -908,6 +880,44 @@ export function AddDataPage() {
                 className="mt-1 min-h-[44px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
             </div>
+
+            {duplicateConflictMsg && (
+              <div
+                role="alert"
+                className="space-y-3 rounded-lg border border-status-warning/50 bg-status-warning/10 p-3.5 text-xs text-foreground"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle
+                    className="mt-0.5 h-4 w-4 shrink-0 text-status-warning"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <p className="font-semibold text-foreground">{duplicateConflictMsg}</p>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      If this is an additional entry for the same day, confirm below.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={savingDaily}
+                    onClick={() => void submitDailyProduction(true)}
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-md bg-status-warning px-3.5 py-1.5 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    Save Anyway (Add Extra Entry)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingDaily}
+                    onClick={() => setDuplicateConflictMsg(null)}
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-border bg-surface px-3.5 py-1.5 text-xs font-semibold text-foreground hover:bg-background"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
 
             {dailyFeedback && <InlineFeedback banner={dailyFeedback} />}
 

@@ -217,7 +217,15 @@ export function DashboardPage() {
               value={eggs?.total ?? 0}
               accentClass="text-foreground"
               subRows={[
-                { label: 'Hen-Day (HD %)', value: formatPercent(eggs?.total ?? 0, flock?.openingLiveFemales ?? 0) },
+                {
+                  label: 'Hen-Day (HD %)',
+                  value: formatPercent(
+                    eggs?.total ?? 0,
+                    flock?.periodHenDays && flock.periodHenDays > 0
+                      ? flock.periodHenDays
+                      : (flock?.openingLiveFemales ?? 0),
+                  ),
+                },
                 { label: 'Opening Females', value: formatNumber(flock?.openingLiveFemales ?? 0) },
               ]}
               expanded={expandedCards.total}
@@ -473,8 +481,13 @@ export function DashboardPage() {
                       <div>
                         <p className="text-[11px] text-muted">HD% · HE%</p>
                         <p className="mt-0.5 font-mono font-semibold text-foreground">
-                          {formatPercent(batch.totalEggs, batch.openingLiveFemales)} ·{' '}
-                          {formatPercent(batch.hatchingEggs, batch.totalEggs)}
+                          {formatPercent(
+                            batch.totalEggs,
+                            batch.periodHenDays && batch.periodHenDays > 0
+                              ? batch.periodHenDays
+                              : batch.openingLiveFemales,
+                          )}{' '}
+                          · {formatPercent(batch.hatchingEggs, batch.totalEggs)}
                         </p>
                       </div>
                       <div>

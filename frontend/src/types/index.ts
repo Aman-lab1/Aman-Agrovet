@@ -270,6 +270,7 @@ export interface DashboardFeedStockRow {
 export interface DashboardFlockSummary {
   openingLiveFemales: number;
   openingLiveMales: number;
+  periodHenDays?: number;
   currentLiveFemales: number;
   currentLiveMales: number;
   periodFemaleMortality: number;
@@ -297,6 +298,7 @@ export interface DashboardBatchMetric {
   flockAgeLabel: string;
   openingLiveFemales: number;
   openingLiveMales: number;
+  periodHenDays?: number;
   currentLiveFemales: number;
   currentLiveMales: number;
   periodFemaleDeaths: number;
@@ -370,4 +372,40 @@ export interface NotificationFeedItem {
   actorName: string;
   createdAt: string;
   metadata: Record<string, unknown>;
+}
+
+export interface DailyProductionPayload {
+  batchId: number;
+  entryDate: string;
+  allowDuplicate?: boolean;
+  notes?: string;
+  depletion?: {
+    femaleMortality: number;
+    femaleCulls: number;
+    maleMortality: number;
+    maleCulls: number;
+    reasonCategory?: string;
+  };
+  eggs?: {
+    hatchingEggs: number;
+    commercialEggs: number;
+    jumboEggs: number;
+    crackEggs: number;
+    kachaEggs: number;
+  };
+  feed?: {
+    femaleKg?: number;
+    maleKg?: number;
+  };
+}
+
+export interface DailyProductionResponse {
+  entryDate: string;
+  batchId: number;
+  houseName: string;
+  batchCode: string;
+  mortality: MortalityRecord | null;
+  eggs: EggProductionRecord | null;
+  femaleFeed: FeedConsumptionRecord | null;
+  maleFeed: FeedConsumptionRecord | null;
 }

@@ -133,7 +133,11 @@ export function ReportsPage() {
         fetchBatches(),
         fetchEggProduction({ houseId: houseIdNum, batchId: batchIdNum, startDate, endDate }),
         fetchEggSales({ houseId: houseIdNum, batchId: batchIdNum, startDate, endDate }),
-        fetchEggSalesSummary({ houseId: houseIdNum, batchId: batchIdNum }),
+        fetchEggSalesSummary({
+          houseId: houseIdNum,
+          batchId: batchIdNum,
+          includeClosed: batchIdNum === undefined,
+        }),
         fetchFeedConsumption({ houseId: houseIdNum, batchId: batchIdNum, startDate, endDate }),
         fetchFeedStock({ houseId: houseIdNum, batchId: batchIdNum, startDate, endDate }),
         fetchFeedStockSummary({ houseId: houseIdNum, batchId: batchIdNum }),
@@ -235,8 +239,19 @@ export function ReportsPage() {
       );
       const periodGivenKg = matchingUsed.reduce((acc, c) => acc + Number(c.quantityKg), 0);
 
-      // Compute weighted average g/bird from period consumption records
-      const totalBirdDays = matchingUsed.reduce((acc, c) => acc + (c.openingLiveBirds ?? 0), 0);
+      // Deduplicate openingLiveBirds per (batchId, feedDate) so multiple feed entries
+      // on the same day never double-count bird-days or halve average g/bird.
+      const birdDaysByBatchDate = new Map<string, number>();
+      for (const c of matchingUsed) {
+        const key = `${c.batchId}:${c.feedDate}`;
+        if (!birdDaysByBatchDate.has(key)) {
+          birdDaysByBatchDate.set(key, c.openingLiveBirds ?? 0);
+        }
+      }
+      let totalBirdDays = 0;
+      for (const birds of birdDaysByBatchDate.values()) {
+        totalBirdDays += birds;
+      }
       const gramsPerBird =
         totalBirdDays > 0 ? Number(((periodGivenKg * 1000) / totalBirdDays).toFixed(2)) : 0;
 
