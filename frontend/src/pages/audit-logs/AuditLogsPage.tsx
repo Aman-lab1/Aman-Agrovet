@@ -23,7 +23,7 @@ const FIELD_LABELS: Record<string, string> = {
   primarySupervisorName: 'Supervisor',
   isActive: 'Active',
   batchCode: 'Batch',
-  placementDate: 'Placement',
+  placementDate: 'Housing Date',
   startingAgeWeeks: 'Start Age (Wks)',
   initialFemales: 'Initial Females',
   initialMales: 'Initial Males',

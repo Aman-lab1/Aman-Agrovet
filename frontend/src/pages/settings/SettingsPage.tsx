@@ -565,7 +565,7 @@ export function SettingsPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-foreground">Placement Date</label>
+                <label className="block text-xs font-medium text-foreground">Housing Date</label>
                 <input
                   type="date"
                   required
@@ -639,7 +639,7 @@ export function SettingsPage() {
                   <tr className="border-b border-border bg-background text-xs font-semibold uppercase tracking-wide text-muted">
                     <th className="px-4 py-2.5">House</th>
                     <th className="px-4 py-2.5">Batch</th>
-                    <th className="px-4 py-2.5">Placement</th>
+                    <th className="px-4 py-2.5">Housing Date</th>
                     <th className="px-4 py-2.5">Start Age</th>
                     <th className="px-4 py-2.5">Initial Female / Male</th>
                     <th className="px-4 py-2.5">Status</th>

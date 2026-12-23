@@ -189,34 +189,41 @@ export function DashboardPage() {
         <DashboardSkeleton />
       ) : (
         <>
-          {/* 4 Egg Production Cards with Expandable House-Wise Breakdowns */}
+          {/* 4 Egg Production Cards — Leading with Hatching Eggs (HE) */}
           <section
             aria-label="Egg production summary"
             className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
           >
-            {/* Card 1: Total Eggs */}
+            {/* Card 1: Hatching Eggs (HE) — Primary Focus */}
             <EggBreakdownCard
-              title={`Total Eggs (${activeRangeLabel})`}
-              value={eggs?.total ?? 0}
-              accentClass="text-primary"
-              subtitle={`HD%: ${formatPercent(eggs?.total ?? 0, flock?.openingLiveFemales ?? 0)}`}
-              expanded={expandedCards.total}
-              onToggle={() => toggleCard('total')}
-              byHouse={eggs?.byHouse ?? []}
-              renderHouseValue={(h) => formatNumber(h.total)}
-            />
-
-            {/* Card 2: Hatching (HE) + Remaining HE Stock Badge */}
-            <EggBreakdownCard
-              title="Hatching (HE)"
+              title={`Hatching Eggs (HE) · ${activeRangeLabel}`}
               value={eggs?.hatching ?? 0}
-              accentClass="text-foreground"
+              accentClass="text-primary"
+              highlightPrimary
               badge={`HE Stock: ${formatNumber(heStock?.remainingHeStock ?? 0)}`}
-              subtitle={`HE%: ${formatPercent(eggs?.hatching ?? 0, eggs?.total ?? 0)} · Dispatched: ${formatNumber(heStock?.totalDispatched ?? 0)}`}
+              subRows={[
+                { label: 'HE % of Total', value: formatPercent(eggs?.hatching ?? 0, eggs?.total ?? 0) },
+                { label: 'HE Dispatched', value: formatNumber(heStock?.totalDispatched ?? 0) },
+              ]}
               expanded={expandedCards.hatching}
               onToggle={() => toggleCard('hatching')}
               byHouse={eggs?.byHouse ?? []}
-              renderHouseValue={(h) => formatNumber(h.hatching)}
+              renderHouseRow={(h) => ({ primary: formatNumber(h.hatching) })}
+            />
+
+            {/* Card 2: Total Eggs */}
+            <EggBreakdownCard
+              title={`Total Eggs · ${activeRangeLabel}`}
+              value={eggs?.total ?? 0}
+              accentClass="text-foreground"
+              subRows={[
+                { label: 'Hen-Day (HD %)', value: formatPercent(eggs?.total ?? 0, flock?.openingLiveFemales ?? 0) },
+                { label: 'Opening Females', value: formatNumber(flock?.openingLiveFemales ?? 0) },
+              ]}
+              expanded={expandedCards.total}
+              onToggle={() => toggleCard('total')}
+              byHouse={eggs?.byHouse ?? []}
+              renderHouseRow={(h) => ({ primary: formatNumber(h.total) })}
             />
 
             {/* Card 3: Commercial (Commercial + Jumbo) */}
@@ -224,13 +231,17 @@ export function DashboardPage() {
               title="Commercial"
               value={eggs?.commercialDisplay ?? 0}
               accentClass="text-foreground"
-              mutedBracket={`(Com ${formatNumber(eggs?.commercial ?? 0)} + Jumbo ${formatNumber(eggs?.jumbo ?? 0)})`}
+              subRows={[
+                { label: 'Commercial', value: formatNumber(eggs?.commercial ?? 0) },
+                { label: 'Jumbo', value: formatNumber(eggs?.jumbo ?? 0) },
+              ]}
               expanded={expandedCards.commercial}
               onToggle={() => toggleCard('commercial')}
               byHouse={eggs?.byHouse ?? []}
-              renderHouseValue={(h) =>
-                `${formatNumber(h.commercialDisplay)} (C ${formatNumber(h.commercial)} + J ${formatNumber(h.jumbo)})`
-              }
+              renderHouseRow={(h) => ({
+                primary: formatNumber(h.commercialDisplay),
+                detail: `Commercial: ${formatNumber(h.commercial)} · Jumbo: ${formatNumber(h.jumbo)}`,
+              })}
             />
 
             {/* Card 4: Reject (Crack + Kacha) */}
@@ -238,13 +249,17 @@ export function DashboardPage() {
               title="Reject"
               value={eggs?.rejectTotal ?? 0}
               accentClass="text-status-alert"
-              mutedBracket={`(Crack ${formatNumber(eggs?.crack ?? 0)} + Kacha ${formatNumber(eggs?.kacha ?? 0)})`}
+              subRows={[
+                { label: 'Crack', value: formatNumber(eggs?.crack ?? 0) },
+                { label: 'Kacha', value: formatNumber(eggs?.kacha ?? 0) },
+              ]}
               expanded={expandedCards.reject}
               onToggle={() => toggleCard('reject')}
               byHouse={eggs?.byHouse ?? []}
-              renderHouseValue={(h) =>
-                `${formatNumber(h.rejectTotal)} (Cr ${formatNumber(h.crack)} + K ${formatNumber(h.kacha)})`
-              }
+              renderHouseRow={(h) => ({
+                primary: formatNumber(h.rejectTotal),
+                detail: `Crack: ${formatNumber(h.crack)} · Kacha: ${formatNumber(h.kacha)}`,
+              })}
             />
           </section>
 
@@ -496,34 +511,40 @@ interface EggBreakdownCardProps {
   title: string;
   value: number;
   accentClass: string;
+  highlightPrimary?: boolean;
   badge?: string;
-  subtitle?: string;
-  mutedBracket?: string;
+  subRows: Array<{ label: string; value: string }>;
   expanded: boolean;
   onToggle: () => void;
   byHouse: DashboardHouseEggBreakdown[];
-  renderHouseValue: (house: DashboardHouseEggBreakdown) => string;
+  renderHouseRow: (house: DashboardHouseEggBreakdown) => { primary: string; detail?: string };
 }
 
 function EggBreakdownCard({
   title,
   value,
   accentClass,
+  highlightPrimary = false,
   badge,
-  subtitle,
-  mutedBracket,
+  subRows,
   expanded,
   onToggle,
   byHouse,
-  renderHouseValue,
+  renderHouseRow,
 }: EggBreakdownCardProps) {
   return (
-    <article className="flex flex-col justify-between rounded-xl border border-border bg-surface p-4 shadow-sm transition-all hover:shadow">
+    <article
+      className={`flex flex-col justify-between rounded-xl border p-4 shadow-sm transition-all hover:shadow ${
+        highlightPrimary
+          ? 'border-primary/35 bg-primary/[0.03]'
+          : 'border-border bg-surface'
+      }`}
+    >
       <div>
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted">{title}</p>
           {badge && (
-            <span className="rounded-md border border-primary/30 bg-primary/5 px-2 py-0.5 font-mono text-[11px] font-bold text-primary">
+            <span className="rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-bold text-primary">
               {badge}
             </span>
           )}
@@ -533,10 +554,14 @@ function EggBreakdownCard({
           {formatNumber(value)}
         </p>
 
-        {mutedBracket && (
-          <p className="mt-1 font-mono text-[11px] text-muted">{mutedBracket}</p>
-        )}
-        {subtitle && <p className="mt-1 font-mono text-[11px] text-muted">{subtitle}</p>}
+        <dl className="mt-2.5 grid grid-cols-2 gap-2 border-t border-border/70 pt-2 text-xs">
+          {subRows.map((row) => (
+            <div key={row.label} className="min-w-0">
+              <dt className="truncate text-[11px] text-muted">{row.label}</dt>
+              <dd className="font-mono text-xs font-semibold text-foreground">{row.value}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
 
       {byHouse.length > 0 && (
@@ -556,18 +581,21 @@ function EggBreakdownCard({
           </button>
 
           {expanded && (
-            <ul className="mt-1.5 space-y-1 border-t border-border/60 pt-2 text-xs">
-              {byHouse.map((h) => (
-                <li
-                  key={h.houseId}
-                  className="flex items-center justify-between gap-2 text-foreground"
-                >
-                  <span className="font-medium">{h.houseName}</span>
-                  <span className="font-mono text-[11px] font-semibold">
-                    {renderHouseValue(h)}
-                  </span>
-                </li>
-              ))}
+            <ul className="mt-1.5 space-y-2 border-t border-border/60 pt-2 text-xs">
+              {byHouse.map((h) => {
+                const formatted = renderHouseRow(h);
+                return (
+                  <li key={h.houseId} className="space-y-0.5">
+                    <div className="flex items-center justify-between gap-2 text-foreground">
+                      <span className="font-medium">{h.houseName}</span>
+                      <span className="font-mono text-xs font-bold">{formatted.primary}</span>
+                    </div>
+                    {formatted.detail && (
+                      <p className="font-mono text-[11px] text-muted">{formatted.detail}</p>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

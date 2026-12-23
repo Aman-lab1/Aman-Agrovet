@@ -564,54 +564,144 @@ export function ReportsPage() {
               </span>
             </div>
             <span className="font-mono text-xs text-muted">
-              {selectedBatch.placementDate} → {selectedBatch.closedDate || 'Ongoing'} · Start Week{' '}
-              {selectedBatch.startingAgeWeeks}
+              Housing Date: {selectedBatch.placementDate} → {selectedBatch.closedDate || 'Ongoing'}{' '}
+              · Start Week {selectedBatch.startingAgeWeeks}
             </span>
           </div>
 
-          <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-lg border border-border bg-background p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                Total Eggs &amp; HE
+          <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {/* Standalone Prominent Hatching Eggs (HE) Card */}
+            <div className="rounded-lg border border-primary/35 bg-primary/[0.04] p-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-primary">
+                  Hatching Eggs (HE)
+                </p>
+                <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary">
+                  Stock: {formatNumber(eggSalesSummary?.remainingHeStock ?? 0)}
+                </span>
+              </div>
+              <p className="mt-1 font-mono text-xl font-bold text-primary">
+                {formatNumber(eggTotals.hatching)}
               </p>
-              <p className="mt-1 font-mono text-lg font-bold text-primary">
+              <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-primary/15 pt-1.5 text-[11px]">
+                <div>
+                  <dt className="text-muted">HE %</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {formatPercent(eggTotals.hatching, eggTotals.total)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Dispatched</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {formatNumber(eggSalesSummary?.totalHeDispatched ?? 0)}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            {/* Standalone Total Eggs Card */}
+            <div className="rounded-lg border border-border bg-background p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                Total Eggs
+              </p>
+              <p className="mt-1 font-mono text-xl font-bold text-foreground">
                 {formatNumber(eggTotals.total)}
               </p>
-              <p className="mt-0.5 font-mono text-[11px] text-muted">
-                HE: {formatNumber(eggTotals.hatching)} ({formatPercent(eggTotals.hatching, eggTotals.total)})
-              </p>
+              <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-border/70 pt-1.5 text-[11px]">
+                <div>
+                  <dt className="text-muted">Daily Logs</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {formatNumber(eggRecords.length)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Initial Birds</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {formatNumber(selectedBatch.initialFemales)} F /{' '}
+                    {formatNumber(selectedBatch.initialMales)} M
+                  </dd>
+                </div>
+              </dl>
             </div>
 
-            <div className="rounded-lg border border-border bg-background p-3">
+            {/* Commercial Card (Commercial + Jumbo) */}
+            <div className="rounded-lg border border-border bg-background p-3.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                Com+Jumbo &amp; Reject
+                Commercial (Total)
               </p>
-              <p className="mt-1 font-mono text-base font-bold text-foreground">
-                {formatNumber(eggTotals.commercial + eggTotals.jumbo)}{' '}
-                <span className="text-xs font-normal text-muted">Com+J</span>
+              <p className="mt-1 font-mono text-xl font-bold text-foreground">
+                {formatNumber(eggTotals.commercial + eggTotals.jumbo)}
               </p>
-              <p className="mt-0.5 font-mono text-[11px] text-status-alert">
-                Reject: {formatNumber(eggTotals.crack + eggTotals.kacha)} (Cr {formatNumber(eggTotals.crack)} + K {formatNumber(eggTotals.kacha)})
-              </p>
+              <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-border/70 pt-1.5 text-[11px]">
+                <div>
+                  <dt className="text-muted">Commercial</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {formatNumber(eggTotals.commercial)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Jumbo</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {formatNumber(eggTotals.jumbo)}
+                  </dd>
+                </div>
+              </dl>
             </div>
 
-            <div className="rounded-lg border border-border bg-background p-3">
+            {/* Reject Card (Crack + Kacha) */}
+            <div className="rounded-lg border border-border bg-background p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                Reject (Total)
+              </p>
+              <p className="mt-1 font-mono text-xl font-bold text-status-alert">
+                {formatNumber(eggTotals.crack + eggTotals.kacha)}
+              </p>
+              <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-border/70 pt-1.5 text-[11px]">
+                <div>
+                  <dt className="text-muted">Crack</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {formatNumber(eggTotals.crack)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Kacha</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {formatNumber(eggTotals.kacha)}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            {/* Total Feed Consumed Card */}
+            <div className="rounded-lg border border-border bg-background p-3.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
                 Total Feed Consumed
               </p>
-              <p className="mt-1 font-mono text-lg font-bold text-foreground">
+              <p className="mt-1 font-mono text-xl font-bold text-foreground">
                 {formatNumber(Number(feedTotals.combinedKg.toFixed(0)))} kg
               </p>
-              <p className="mt-0.5 font-mono text-[11px] text-muted">
-                F: {feedTotals.femaleKg.toFixed(1)} kg · M: {feedTotals.maleKg.toFixed(1)} kg
-              </p>
+              <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-border/70 pt-1.5 text-[11px]">
+                <div>
+                  <dt className="text-muted">Female</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {feedTotals.femaleKg.toFixed(1)} kg
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Male</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {feedTotals.maleKg.toFixed(1)} kg
+                  </dd>
+                </div>
+              </dl>
             </div>
 
-            <div className="rounded-lg border border-border bg-background p-3">
+            {/* Cumulative Depletion Card */}
+            <div className="rounded-lg border border-border bg-background p-3.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
                 Cumulative Depletion
               </p>
-              <p className="mt-1 font-mono text-lg font-bold text-status-alert">
+              <p className="mt-1 font-mono text-xl font-bold text-status-alert">
                 {formatNumber(mortalityTotals.total)}{' '}
                 <span className="text-xs font-semibold">
                   (
@@ -622,10 +712,20 @@ export function ReportsPage() {
                   )
                 </span>
               </p>
-              <p className="mt-0.5 font-mono text-[11px] text-muted">
-                F: {mortalityTotals.fMort}m/{mortalityTotals.fCull}c · M: {mortalityTotals.mMort}m/
-                {mortalityTotals.mCull}c
-              </p>
+              <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-border/70 pt-1.5 text-[11px]">
+                <div>
+                  <dt className="text-muted">Female</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {mortalityTotals.fMort} mort · {mortalityTotals.fCull} culls
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Male</dt>
+                  <dd className="font-mono font-semibold text-foreground">
+                    {mortalityTotals.mMort} mort · {mortalityTotals.mCull} culls
+                  </dd>
+                </div>
+              </dl>
             </div>
           </div>
         </section>
@@ -666,6 +766,111 @@ export function ReportsPage() {
           {/* TAB 1: EGGS & HE DISPATCHES */}
           {activeTab === 'eggs' && (
             <div className="space-y-6">
+              {/* Top Eggs KPI Strip (shown when All Batches is selected so HE always stands out) */}
+              {!selectedBatch && (
+                <section
+                  aria-label="Eggs tab KPI summary"
+                  className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+                >
+                  <div className="rounded-xl border border-primary/35 bg-primary/[0.04] p-4 shadow-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-bold uppercase tracking-wide text-primary">
+                        Hatching Eggs (HE)
+                      </p>
+                      <span className="rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-bold text-primary">
+                        Stock: {formatNumber(eggSalesSummary?.remainingHeStock ?? 0)}
+                      </span>
+                    </div>
+                    <p className="mt-2 font-mono text-2xl font-bold text-primary">
+                      {formatNumber(eggTotals.hatching)}
+                    </p>
+                    <dl className="mt-2.5 grid grid-cols-2 gap-2 border-t border-primary/15 pt-2 text-xs">
+                      <div>
+                        <dt className="text-[11px] text-muted">HE %</dt>
+                        <dd className="font-mono font-semibold text-foreground">
+                          {formatPercent(eggTotals.hatching, eggTotals.total)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] text-muted">Dispatched</dt>
+                        <dd className="font-mono font-semibold text-foreground">
+                          {formatNumber(eggSalesSummary?.totalHeDispatched ?? 0)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                      Total Eggs
+                    </p>
+                    <p className="mt-2 font-mono text-2xl font-bold text-foreground">
+                      {formatNumber(eggTotals.total)}
+                    </p>
+                    <dl className="mt-2.5 grid grid-cols-2 gap-2 border-t border-border/70 pt-2 text-xs">
+                      <div>
+                        <dt className="text-[11px] text-muted">Daily Logs</dt>
+                        <dd className="font-mono font-semibold text-foreground">
+                          {formatNumber(eggRecords.length)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] text-muted">HE Produced</dt>
+                        <dd className="font-mono font-semibold text-foreground">
+                          {formatNumber(eggSalesSummary?.totalHeProduced ?? 0)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                      Commercial (Total)
+                    </p>
+                    <p className="mt-2 font-mono text-2xl font-bold text-foreground">
+                      {formatNumber(eggTotals.commercial + eggTotals.jumbo)}
+                    </p>
+                    <dl className="mt-2.5 grid grid-cols-2 gap-2 border-t border-border/70 pt-2 text-xs">
+                      <div>
+                        <dt className="text-[11px] text-muted">Commercial</dt>
+                        <dd className="font-mono font-semibold text-foreground">
+                          {formatNumber(eggTotals.commercial)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] text-muted">Jumbo</dt>
+                        <dd className="font-mono font-semibold text-foreground">
+                          {formatNumber(eggTotals.jumbo)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                      Reject (Total)
+                    </p>
+                    <p className="mt-2 font-mono text-2xl font-bold text-status-alert">
+                      {formatNumber(eggTotals.crack + eggTotals.kacha)}
+                    </p>
+                    <dl className="mt-2.5 grid grid-cols-2 gap-2 border-t border-border/70 pt-2 text-xs">
+                      <div>
+                        <dt className="text-[11px] text-muted">Crack</dt>
+                        <dd className="font-mono font-semibold text-foreground">
+                          {formatNumber(eggTotals.crack)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] text-muted">Kacha</dt>
+                        <dd className="font-mono font-semibold text-foreground">
+                          {formatNumber(eggTotals.kacha)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                </section>
+              )}
+
               <EggsCharts records={eggRecords} />
 
               <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
@@ -674,7 +879,7 @@ export function ReportsPage() {
                     Egg Production (All 5 Categories)
                   </h2>
                   <span className="font-mono text-xs font-semibold text-primary">
-                    Total: {formatNumber(eggTotals.total)} · HE: {formatNumber(eggTotals.hatching)}
+                    HE: {formatNumber(eggTotals.hatching)} · Total: {formatNumber(eggTotals.total)}
                   </span>
                 </div>
 
@@ -684,14 +889,34 @@ export function ReportsPage() {
                       <tr className="border-b border-border bg-background text-[11px] font-semibold uppercase tracking-wide text-muted">
                         <th className="px-3.5 py-2.5">Date</th>
                         <th className="px-3.5 py-2.5">House / Batch</th>
-                        <th className="px-3 py-2.5 text-right">Hatching (HE)</th>
-                        <th className="px-3 py-2.5 text-right">Commercial</th>
-                        <th className="px-3 py-2.5 text-right">Jumbo</th>
-                        <th className="px-3 py-2.5 text-right">Crack</th>
-                        <th className="px-3 py-2.5 text-right">Kacha</th>
-                        <th className="px-3 py-2.5 text-right">Total</th>
-                        <th className="px-3 py-2.5 text-right">HD %</th>
+                        <th className="border-l border-border/70 px-3 py-2.5 text-right">
+                          <span className="inline-block rounded bg-primary/10 px-1.5 py-0.5 text-primary">
+                            Hatching (HE)
+                          </span>
+                        </th>
+                        <th className="border-l border-border/70 px-3 py-2.5 text-right">
+                          <span className="inline-block rounded bg-slate-200/70 px-1.5 py-0.5 text-foreground">
+                            Commercial
+                          </span>
+                        </th>
+                        <th className="px-3 py-2.5 text-right">
+                          <span className="inline-block rounded bg-slate-200/70 px-1.5 py-0.5 text-foreground">
+                            Jumbo
+                          </span>
+                        </th>
+                        <th className="border-l border-border/70 px-3 py-2.5 text-right">
+                          <span className="inline-block rounded bg-status-alert/10 px-1.5 py-0.5 text-status-alert">
+                            Crack
+                          </span>
+                        </th>
+                        <th className="px-3 py-2.5 text-right">
+                          <span className="inline-block rounded bg-status-alert/10 px-1.5 py-0.5 text-status-alert">
+                            Kacha
+                          </span>
+                        </th>
+                        <th className="border-l border-border/70 px-3 py-2.5 text-right">Total</th>
                         <th className="px-3 py-2.5 text-right">HE %</th>
+                        <th className="px-3 py-2.5 text-right">HD %</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border font-mono">
@@ -711,27 +936,27 @@ export function ReportsPage() {
                                 · {r.batchCode}
                               </span>
                             </td>
-                            <td className="px-3 py-2.5 text-right font-semibold text-foreground">
+                            <td className="border-l border-border/60 bg-primary/[0.02] px-3 py-2.5 text-right font-bold text-primary">
                               {formatNumber(r.hatchingEggs)}
                             </td>
-                            <td className="px-3 py-2.5 text-right">
+                            <td className="border-l border-border/60 px-3 py-2.5 text-right">
                               {formatNumber(r.commercialEggs)}
                             </td>
                             <td className="px-3 py-2.5 text-right">{formatNumber(r.jumboEggs)}</td>
-                            <td className="px-3 py-2.5 text-right text-status-alert">
+                            <td className="border-l border-border/60 px-3 py-2.5 text-right text-status-alert">
                               {formatNumber(r.crackEggs)}
                             </td>
                             <td className="px-3 py-2.5 text-right text-status-alert">
                               {formatNumber(r.kachaEggs)}
                             </td>
-                            <td className="px-3 py-2.5 text-right font-bold text-primary">
+                            <td className="border-l border-border/60 px-3 py-2.5 text-right font-bold text-foreground">
                               {formatNumber(r.totalEggs)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-primary">
+                              {formatPercent(r.hatchingEggs, r.totalEggs)}
                             </td>
                             <td className="px-3 py-2.5 text-right">
                               {formatPercent(r.totalEggs, r.openingLiveFemales)}
-                            </td>
-                            <td className="px-3 py-2.5 text-right">
-                              {formatPercent(r.hatchingEggs, r.totalEggs)}
                             </td>
                           </tr>
                         ))
@@ -743,28 +968,28 @@ export function ReportsPage() {
                           <td colSpan={2} className="px-3.5 py-2.5 font-sans">
                             Total ({eggRecords.length} logs)
                           </td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="border-l border-border/60 px-3 py-2.5 text-right text-primary">
                             {formatNumber(eggTotals.hatching)}
                           </td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="border-l border-border/60 px-3 py-2.5 text-right">
                             {formatNumber(eggTotals.commercial)}
                           </td>
                           <td className="px-3 py-2.5 text-right">
                             {formatNumber(eggTotals.jumbo)}
                           </td>
-                          <td className="px-3 py-2.5 text-right text-status-alert">
+                          <td className="border-l border-border/60 px-3 py-2.5 text-right text-status-alert">
                             {formatNumber(eggTotals.crack)}
                           </td>
                           <td className="px-3 py-2.5 text-right text-status-alert">
                             {formatNumber(eggTotals.kacha)}
                           </td>
-                          <td className="px-3 py-2.5 text-right text-primary">
+                          <td className="border-l border-border/60 px-3 py-2.5 text-right">
                             {formatNumber(eggTotals.total)}
                           </td>
-                          <td className="px-3 py-2.5 text-right">—</td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="px-3 py-2.5 text-right text-primary">
                             {formatPercent(eggTotals.hatching, eggTotals.total)}
                           </td>
+                          <td className="px-3 py-2.5 text-right">—</td>
                         </tr>
                       </tfoot>
                     )}

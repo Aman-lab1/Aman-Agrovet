@@ -129,7 +129,7 @@ export function FarmsPage() {
                     <th className="whitespace-nowrap px-4 py-3.5">House</th>
                     <th className="whitespace-nowrap px-4 py-3.5">Batch Code</th>
                     <th className="whitespace-nowrap px-4 py-3.5">Primary Supervisor</th>
-                    <th className="whitespace-nowrap px-4 py-3.5">Placement Date</th>
+                    <th className="whitespace-nowrap px-4 py-3.5">Housing Date</th>
                     <th className="whitespace-nowrap px-4 py-3.5">Starting Age</th>
                     <th className="whitespace-nowrap px-4 py-3.5">Current Flock Age</th>
                     <th className="whitespace-nowrap px-4 py-3.5">Initial Female / Male</th>

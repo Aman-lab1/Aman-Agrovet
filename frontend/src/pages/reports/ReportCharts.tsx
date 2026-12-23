@@ -173,8 +173,8 @@ export function EggsCharts({ records }: { records: EggProductionRecord[] }) {
   return (
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
       <ChartCard
-        title="Daily Egg Production Breakdown"
-        subtitle="Stacked Hatching (HE), Commercial + Jumbo, and Reject (hover for all 5 counts)"
+        title="Daily Egg Production (Hatching Eggs First)"
+        subtitle="Hatching (HE) in forest green, Commercial + Jumbo, and Reject (hover for all 5 counts)"
         isEmpty={data.length === 0}
       >
         <ResponsiveContainer width="100%" height="100%">
@@ -183,17 +183,23 @@ export function EggsCharts({ records }: { records: EggProductionRecord[] }) {
             <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#475569' }} />
             <YAxis tick={{ fontSize: 11, fill: '#475569' }} width={46} />
             <Tooltip content={<EggsBarTooltip />} />
-            <Legend wrapperStyle={{ fontSize: 11 }} />
+            <Legend itemSorter={null} wrapperStyle={{ fontSize: 11 }} />
             <Bar dataKey="he" name="Hatching (HE)" stackId="eggs" fill="#166534" />
-            <Bar dataKey="comJumbo" name="Com + Jumbo" stackId="eggs" fill="#475569" />
-            <Bar dataKey="reject" name="Reject (Cr+K)" stackId="eggs" fill="#DC2626" radius={[3, 3, 0, 0]} />
+            <Bar dataKey="comJumbo" name="Commercial + Jumbo" stackId="eggs" fill="#475569" />
+            <Bar
+              dataKey="reject"
+              name="Reject (Crack + Kacha)"
+              stackId="eggs"
+              fill="#DC2626"
+              radius={[3, 3, 0, 0]}
+            />
           </BarChart>
         </ResponsiveContainer>
       </ChartCard>
 
       <ChartCard
-        title="HD % & HE % Production Curves"
-        subtitle="Hen-Day Production % vs. Hatching Egg % across selected dates"
+        title="HE % & HD % Production Curves"
+        subtitle="Hatching Egg % (forest green) vs. Hen-Day Production % across selected dates"
         isEmpty={data.length === 0}
       >
         <ResponsiveContainer width="100%" height="100%">
@@ -210,22 +216,22 @@ export function EggsCharts({ records }: { records: EggProductionRecord[] }) {
               formatter={(value) => [`${Number(value ?? 0).toFixed(2)}%`, '']}
               contentStyle={{ fontSize: 12, borderRadius: 8, borderColor: '#E2E8F0' }}
             />
-            <Legend wrapperStyle={{ fontSize: 11 }} />
+            <Legend itemSorter={null} wrapperStyle={{ fontSize: 11 }} />
             <Line
               type="monotone"
-              dataKey="hdPct"
-              name="HD %"
+              dataKey="hePct"
+              name="HE %"
               stroke="#166534"
-              strokeWidth={2.5}
+              strokeWidth={2.75}
               dot={{ r: 3 }}
               activeDot={{ r: 5 }}
             />
             <Line
               type="monotone"
-              dataKey="hePct"
-              name="HE %"
+              dataKey="hdPct"
+              name="HD %"
               stroke="#0284C7"
-              strokeWidth={2.5}
+              strokeWidth={2.25}
               dot={{ r: 3 }}
               activeDot={{ r: 5 }}
             />
