@@ -128,8 +128,11 @@ export async function getDashboard(
       .from(feedConsumptionRecords)
       .where(and(...feedConditions));
 
-    // 5. Remaining HE Stock (cumulative all-time produced HE - dispatched HE)
-    const heProdConditions = [eq(eggProductionRecords.isDeleted, false)];
+    // 5. Remaining HE Stock (live active batches only — excludes closed historical batches)
+    const heProdConditions = [
+      eq(eggProductionRecords.isDeleted, false),
+      eq(flockBatches.status, 'active'),
+    ];
     if (validHouseId) {
       heProdConditions.push(eq(eggProductionRecords.houseId, validHouseId));
     }
@@ -138,14 +141,20 @@ export async function getDashboard(
         totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
       })
       .from(eggProductionRecords)
+      .innerJoin(flockBatches, eq(eggProductionRecords.batchId, flockBatches.id))
       .where(and(...heProdConditions));
 
+    const heSalesConditions = [eq(flockBatches.status, 'active')];
+    if (validHouseId) {
+      heSalesConditions.push(eq(eggSales.houseId, validHouseId));
+    }
     const [heSalesRow] = await db
       .select({
         totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
       })
       .from(eggSales)
-      .where(validHouseId ? eq(eggSales.houseId, validHouseId) : undefined);
+      .innerJoin(flockBatches, eq(eggSales.batchId, flockBatches.id))
+      .where(and(...heSalesConditions));
 
     const totalHeProduced = Number(heProdRow?.totalHeProduced ?? 0);
     const totalHeDispatched = Number(heSalesRow?.totalHeDispatched ?? 0);

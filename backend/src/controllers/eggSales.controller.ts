@@ -104,12 +104,50 @@ export async function getEggSalesSummary(
     const validBatchId =
       batchId && Number.isInteger(batchId) && batchId > 0 ? batchId : null;
 
-    const prodConditions = [eq(eggProductionRecords.isDeleted, false)];
+    if (validBatchId) {
+      // Batch-specific lifetime summary (supports both active and closed batches)
+      const prodConditions = [
+        eq(eggProductionRecords.isDeleted, false),
+        eq(eggProductionRecords.batchId, validBatchId),
+      ];
+      if (validHouseId) {
+        prodConditions.push(eq(eggProductionRecords.houseId, validHouseId));
+      }
+
+      const [prodTotals] = await db
+        .select({
+          totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
+        })
+        .from(eggProductionRecords)
+        .where(and(...prodConditions));
+
+      const salesConditions = [eq(eggSales.batchId, validBatchId)];
+      if (validHouseId) salesConditions.push(eq(eggSales.houseId, validHouseId));
+
+      const [salesTotals] = await db
+        .select({
+          totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
+        })
+        .from(eggSales)
+        .where(and(...salesConditions));
+
+      const totalHeProduced = Number(prodTotals?.totalHeProduced ?? 0);
+      const totalHeDispatched = Number(salesTotals?.totalHeDispatched ?? 0);
+      res.status(200).json({
+        totalHeProduced,
+        totalHeDispatched,
+        remainingHeStock: totalHeProduced - totalHeDispatched,
+      });
+      return;
+    }
+
+    // Live farm/house summary: active batches only (excludes closed historical batches)
+    const prodConditions = [
+      eq(eggProductionRecords.isDeleted, false),
+      eq(flockBatches.status, 'active'),
+    ];
     if (validHouseId) {
       prodConditions.push(eq(eggProductionRecords.houseId, validHouseId));
-    }
-    if (validBatchId) {
-      prodConditions.push(eq(eggProductionRecords.batchId, validBatchId));
     }
 
     const [prodTotals] = await db
@@ -117,27 +155,27 @@ export async function getEggSalesSummary(
         totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
       })
       .from(eggProductionRecords)
+      .innerJoin(flockBatches, eq(eggProductionRecords.batchId, flockBatches.id))
       .where(and(...prodConditions));
 
-    const salesConditions = [];
+    const salesConditions = [eq(flockBatches.status, 'active')];
     if (validHouseId) salesConditions.push(eq(eggSales.houseId, validHouseId));
-    if (validBatchId) salesConditions.push(eq(eggSales.batchId, validBatchId));
 
     const [salesTotals] = await db
       .select({
         totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
       })
       .from(eggSales)
-      .where(salesConditions.length > 0 ? and(...salesConditions) : undefined);
+      .innerJoin(flockBatches, eq(eggSales.batchId, flockBatches.id))
+      .where(and(...salesConditions));
 
     const totalHeProduced = Number(prodTotals?.totalHeProduced ?? 0);
     const totalHeDispatched = Number(salesTotals?.totalHeDispatched ?? 0);
-    const remainingHeStock = totalHeProduced - totalHeDispatched;
 
     res.status(200).json({
       totalHeProduced,
       totalHeDispatched,
-      remainingHeStock,
+      remainingHeStock: totalHeProduced - totalHeDispatched,
     });
   } catch (err) {
     next(err);
