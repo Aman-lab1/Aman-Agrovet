@@ -137,7 +137,7 @@ export function DailyProductionBlock({
       crack < 0 ||
       kacha < 0
     ) {
-      setErrorMsg('Dead/cull and egg counts must be whole numbers ≥ 0.');
+      setErrorMsg('Mortality, cull, and egg counts must be whole numbers ≥ 0.');
       return;
     }
     if (fFeed < 0 || mFeed < 0) {
@@ -156,7 +156,7 @@ export function DailyProductionBlock({
     const hasMaleFeed = mFeed > 0;
 
     if (!hasDepletion && !hasEggs && !hasFemaleFeed && !hasMaleFeed) {
-      setErrorMsg('Enter at least one Dead/Cull, Egg, or Feed value before saving.');
+      setErrorMsg('Enter at least one Mortality/Cull, Egg, or Feed value before saving.');
       return;
     }
 
@@ -223,7 +223,7 @@ export function DailyProductionBlock({
       });
 
       const details: string[] = [];
-      if (hasDepletion) details.push(`Dead/Culls: F ${fMort}/${fCull} · M ${mMort}/${mCull}`);
+      if (hasDepletion) details.push(`Mortality/Culls: F ${fMort}/${fCull} · M ${mMort}/${mCull}`);
       if (hasEggs) {
         const total = he + com + jumbo + crack + kacha;
         details.push(`Eggs: ${formatNumber(total)} total (${formatNumber(he)} HE)`);
@@ -234,7 +234,7 @@ export function DailyProductionBlock({
       const summaryParts: string[] = [];
       if (hasEggs) summaryParts.push(`${formatNumber(he)} HE`);
       if (hasFemaleFeed || hasMaleFeed) summaryParts.push(`${(fFeed + mFeed).toFixed(0)} kg feed`);
-      if (hasDepletion) summaryParts.push(`${fMort + fCull + mMort + mCull} dead/cull`);
+      if (hasDepletion) summaryParts.push(`${fMort + fCull + mMort + mCull} mort/cull`);
 
       setFemaleMortality('');
       setFemaleCulls('');
@@ -289,7 +289,7 @@ export function DailyProductionBlock({
                 1. Daily Production
               </h2>
               <p className="text-[11px] text-muted">
-                Dead &amp; Weak Birds · 5 Egg Types · Feed Given (kg)
+                Mortality &amp; Culls · 5 Egg Types · Feed Given (kg)
               </p>
             </div>
           </div>
@@ -338,7 +338,7 @@ export function DailyProductionBlock({
               </div>
             )}
 
-            {/* Mini-Card 1: Dead & Weak Birds (Red-Tinted) */}
+            {/* Mini-Card 1: Mortality & Culls (Red-Tinted) */}
             <div className="space-y-3 rounded-xl border border-red-200 bg-red-50/45 p-3.5">
               <div className="flex items-center gap-2">
                 <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-100 text-status-alert">
@@ -346,7 +346,7 @@ export function DailyProductionBlock({
                 </span>
                 <div>
                   <h3 className="text-xs font-bold uppercase tracking-wide text-status-alert">
-                    Dead &amp; Weak Birds
+                    Mortality &amp; Culls
                   </h3>
                   <p className="text-[11px] text-muted">Leave blank or 0 if none today</p>
                 </div>
@@ -354,7 +354,7 @@ export function DailyProductionBlock({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="f-mort" className="block text-xs font-semibold text-foreground">
-                    Female Dead
+                    Female Mortality
                   </label>
                   <input
                     id="f-mort"
@@ -370,7 +370,7 @@ export function DailyProductionBlock({
                 </div>
                 <div>
                   <label htmlFor="f-cull" className="block text-xs font-semibold text-foreground">
-                    Female Cull
+                    Female Culls
                   </label>
                   <input
                     id="f-cull"
@@ -386,7 +386,7 @@ export function DailyProductionBlock({
                 </div>
                 <div>
                   <label htmlFor="m-mort" className="block text-xs font-semibold text-foreground">
-                    Male Dead
+                    Male Mortality
                   </label>
                   <input
                     id="m-mort"
@@ -402,7 +402,7 @@ export function DailyProductionBlock({
                 </div>
                 <div>
                   <label htmlFor="m-cull" className="block text-xs font-semibold text-foreground">
-                    Male Cull
+                    Male Culls
                   </label>
                   <input
                     id="m-cull"
@@ -707,7 +707,7 @@ export function DailyProductionBlock({
         <div className="fixed inset-x-0 bottom-[64px] z-20 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-4 py-2.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur lg:hidden">
           <div className="min-w-0">
             <p className="truncate font-mono text-xs font-bold text-foreground">
-              HE: {formatNumber(heVal)} · Feed: {totalFeedLiveKg.toFixed(0)} kg · Dead:{' '}
+              HE: {formatNumber(heVal)} · Feed: {totalFeedLiveKg.toFixed(0)} kg · Mort:{' '}
               {formatNumber(totalDeadLive)}
             </p>
             <p className="truncate text-[11px] text-muted">{activeBatch.houseName}</p>
