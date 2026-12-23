@@ -191,6 +191,41 @@ export function DashboardPage() {
         <DashboardSkeleton />
       ) : (
         <>
+          {/* Clear Top Banner When Zero Active Batches Exist */}
+          {batches.length === 0 && (
+            <div
+              role="status"
+              className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/[0.04] p-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div>
+                <p className="font-display text-sm font-bold text-foreground">
+                  No active batch running right now — showing live active flock totals.
+                </p>
+                <p className="mt-0.5 text-xs text-muted">
+                  {isOwner
+                    ? 'Historical closed batches are preserved in Reports & Analytics, or start a new batch in Settings.'
+                    : 'Ask the Business Owner to start a new breeder batch in Settings when birds are housed.'}
+                </p>
+              </div>
+              {isOwner && (
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <Link
+                    to="/reports"
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-primary/40 bg-surface px-3.5 py-1.5 text-xs font-bold text-primary transition-colors hover:bg-primary/5"
+                  >
+                    View Closed Batches in Reports
+                  </Link>
+                  <Link
+                    to="/settings"
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-primary px-3.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-primary-hover"
+                  >
+                    Start New Batch
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 4 Egg Production Cards — Leading with Hatching Eggs (HE) */}
           <section
             aria-label="Egg production summary"

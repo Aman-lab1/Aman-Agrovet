@@ -123,6 +123,7 @@ export function EggsCharts({ records }: { records: EggProductionRecord[] }) {
         crack: number;
         kacha: number;
         openingFemales: number;
+        seenBatchIds: Set<number>;
       }
     >();
 
@@ -134,13 +135,17 @@ export function EggsCharts({ records }: { records: EggProductionRecord[] }) {
         crack: 0,
         kacha: 0,
         openingFemales: 0,
+        seenBatchIds: new Set<number>(),
       };
       curr.he += r.hatchingEggs;
       curr.commercial += r.commercialEggs;
       curr.jumbo += r.jumboEggs;
       curr.crack += r.crackEggs;
       curr.kacha += r.kachaEggs;
-      curr.openingFemales += r.openingLiveFemales;
+      if (!curr.seenBatchIds.has(r.batchId)) {
+        curr.seenBatchIds.add(r.batchId);
+        curr.openingFemales += r.openingLiveFemales;
+      }
       byDate.set(r.collectionDate, curr);
     }
 
@@ -262,18 +267,38 @@ export function FeedCharts({
   const gPerBirdTrend = useMemo(() => {
     const byDate = new Map<
       string,
-      { fKg: number; fBirds: number; mKg: number; mBirds: number }
+      {
+        fKg: number;
+        fBirds: number;
+        mKg: number;
+        mBirds: number;
+        seenFemaleBatchIds: Set<number>;
+        seenMaleBatchIds: Set<number>;
+      }
     >();
     for (const c of consumptionRecords) {
-      const curr = byDate.get(c.feedDate) ?? { fKg: 0, fBirds: 0, mKg: 0, mBirds: 0 };
+      const curr = byDate.get(c.feedDate) ?? {
+        fKg: 0,
+        fBirds: 0,
+        mKg: 0,
+        mBirds: 0,
+        seenFemaleBatchIds: new Set<number>(),
+        seenMaleBatchIds: new Set<number>(),
+      };
       const kg = Number(c.quantityKg);
       const birds = c.openingLiveBirds ?? 0;
       if (c.birdSex === 'female') {
         curr.fKg += kg;
-        curr.fBirds += birds;
+        if (!curr.seenFemaleBatchIds.has(c.batchId)) {
+          curr.seenFemaleBatchIds.add(c.batchId);
+          curr.fBirds += birds;
+        }
       } else {
         curr.mKg += kg;
-        curr.mBirds += birds;
+        if (!curr.seenMaleBatchIds.has(c.batchId)) {
+          curr.seenMaleBatchIds.add(c.batchId);
+          curr.mBirds += birds;
+        }
       }
       byDate.set(c.feedDate, curr);
     }
@@ -449,7 +474,7 @@ export function MortalityCharts({
 
       <ChartCard
         title="Cumulative Depletion % (Selected Range)"
-        subtitle="Running mortality + culls as % of initial placed birds"
+        subtitle="Running mortality + culls as % of initial housed birds"
         isEmpty={cumulativeData.length === 0}
       >
         <ResponsiveContainer width="100%" height="100%">

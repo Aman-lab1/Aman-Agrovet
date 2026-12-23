@@ -49,6 +49,7 @@ export async function getDashboard(
 
     const eggConditions = [
       eq(eggProductionRecords.isDeleted, false),
+      eq(flockBatches.status, 'active'),
       lte(eggProductionRecords.collectionDate, endDate),
     ];
     if (startDate) {
@@ -117,6 +118,7 @@ export async function getDashboard(
           kachaEggs: eggProductionRecords.kachaEggs,
         })
         .from(eggProductionRecords)
+        .innerJoin(flockBatches, eq(eggProductionRecords.batchId, flockBatches.id))
         .where(and(...eggConditions)),
       db
         .select({

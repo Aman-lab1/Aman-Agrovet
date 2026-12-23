@@ -164,7 +164,18 @@ export function FarmsPage() {
                           Week {batch.startingAgeWeeks}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-semibold text-foreground">
-                          {formatFlockAge(batch.placementDate, batch.startingAgeWeeks, today)}
+                          {formatFlockAge(
+                            batch.placementDate,
+                            batch.startingAgeWeeks,
+                            batch.status === 'closed' && batch.closedDate
+                              ? batch.closedDate
+                              : today,
+                          )}
+                          {batch.status === 'closed' && (
+                            <span className="ml-1 font-sans text-[11px] font-normal text-muted">
+                              (Final)
+                            </span>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs text-foreground">
                           {formatNumber(batch.initialFemales)} Female · {formatNumber(batch.initialMales)} Male

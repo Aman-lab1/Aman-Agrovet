@@ -96,8 +96,8 @@ export function exportReportCsv(activeTab: ReportTab, ctx: ReportExportContext):
         'Crack',
         'Kacha',
         'Total Eggs',
-        'HD %',
         'HE %',
+        'HD %',
       ],
       ctx.eggRecords.map((r) => [
         r.collectionDate,
@@ -109,8 +109,8 @@ export function exportReportCsv(activeTab: ReportTab, ctx: ReportExportContext):
         r.crackEggs,
         r.kachaEggs,
         r.totalEggs,
-        formatPercent(r.totalEggs, r.openingLiveFemales),
         formatPercent(r.hatchingEggs, r.totalEggs),
+        formatPercent(r.totalEggs, r.openingLiveFemales),
       ]),
     );
     return;
@@ -215,8 +215,8 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
     ['Date Range', `${ctx.rangeLabel} (${ctx.startDateLabel} to ${ctx.endDateLabel})`],
     [],
     ['KPI Metric', 'Value'],
-    ['Total Eggs Collected', eggTotals.total],
     ['Hatching Eggs (HE)', eggTotals.hatching],
+    ['Total Eggs Collected', eggTotals.total],
     ['Commercial + Jumbo Eggs', eggTotals.commercial + eggTotals.jumbo],
     ['Reject (Crack + Kacha) Eggs', eggTotals.crack + eggTotals.kacha],
     ['HE % (Period)', formatPercent(eggTotals.hatching, eggTotals.total)],
@@ -247,8 +247,8 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
       'Crack',
       'Kacha',
       'Total Eggs',
-      'HD %',
       'HE %',
+      'HD %',
     ],
     ...ctx.eggRecords.map((r) => [
       r.collectionDate,
@@ -260,8 +260,8 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
       r.crackEggs,
       r.kachaEggs,
       r.totalEggs,
-      formatPercent(r.totalEggs, r.openingLiveFemales),
       formatPercent(r.hatchingEggs, r.totalEggs),
+      formatPercent(r.totalEggs, r.openingLiveFemales),
     ]),
   ]);
   const wsEggs = XLSX.utils.aoa_to_sheet(eggsRows);
@@ -459,7 +459,7 @@ export async function exportReportPdf(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
     doc.text(
-      `Total Eggs: ${formatNumber(totals.total)}   |   Hatching (HE): ${formatNumber(totals.he)} (${formatPercent(totals.he, totals.total)})   |   Com+Jumbo: ${formatNumber(totals.com)}   |   Reject: ${formatNumber(totals.rej)}   |   Remaining HE Stock: ${formatNumber(ctx.eggSalesSummary?.remainingHeStock ?? 0)}`,
+      `Hatching (HE): ${formatNumber(totals.he)} (${formatPercent(totals.he, totals.total)})   |   Total Eggs: ${formatNumber(totals.total)}   |   Com+Jumbo: ${formatNumber(totals.com)}   |   Reject: ${formatNumber(totals.rej)}   |   Remaining HE Stock: ${formatNumber(ctx.eggSalesSummary?.remainingHeStock ?? 0)}`,
       36,
       startY,
     );
@@ -477,8 +477,8 @@ export async function exportReportPdf(
           'Crack',
           'Kacha',
           'Total',
-          'HD %',
           'HE %',
+          'HD %',
         ],
       ],
       body:
@@ -493,8 +493,8 @@ export async function exportReportPdf(
               formatNumber(r.crackEggs),
               formatNumber(r.kachaEggs),
               formatNumber(r.totalEggs),
-              formatPercent(r.totalEggs, r.openingLiveFemales),
               formatPercent(r.hatchingEggs, r.totalEggs),
+              formatPercent(r.totalEggs, r.openingLiveFemales),
             ]),
       headStyles: { fillColor: forestGreen, textColor: 255, fontSize: 8.5 },
       bodyStyles: { fontSize: 8, textColor: slateText },

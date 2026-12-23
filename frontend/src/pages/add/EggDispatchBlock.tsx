@@ -1,7 +1,7 @@
-import { ChevronDown, ChevronUp, Loader2, Truck } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
-import { createEggSale } from '../../services/apiClient';
-import type { DashboardData, House } from '../../types';
+import { AlertTriangle, ChevronDown, ChevronUp, Loader2, Truck } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { createEggSale, fetchBatches } from '../../services/apiClient';
+import type { DashboardData, FlockBatch, House } from '../../types';
 import { formatNumber } from '../../utils/flockMath';
 import { BlockInlineFeedback } from './DailyProductionBlock';
 
@@ -34,6 +34,8 @@ export function EggDispatchBlock({
 }: EggDispatchBlockProps) {
   const [saleDate, setSaleDate] = useState(today);
   const [saleHouseId, setSaleHouseId] = useState<string>(defaultHouseId);
+  const [closedBatchId, setClosedBatchId] = useState<string>('');
+  const [allBatches, setAllBatches] = useState<FlockBatch[]>([]);
   const [saleQuantity, setSaleQuantity] = useState('');
   const [saleVehicle, setSaleVehicle] = useState('');
   const [saleBuyer, setSaleBuyer] = useState('');
@@ -48,6 +50,42 @@ export function EggDispatchBlock({
       setSaleHouseId(defaultHouseId);
     }
   }, [defaultHouseId]);
+
+  // Lazily fetch batch list when Block 3 opens so late cold-room dispatches can link to a closed batch
+  useEffect(() => {
+    if (!open || allBatches.length > 0) return;
+    let active = true;
+    fetchBatches()
+      .then((list) => {
+        if (active) setAllBatches(list);
+      })
+      .catch(() => {
+        // Non-blocking: active-batch dispatch still works without closed batch list
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, allBatches.length]);
+
+  const houseIdNum = saleHouseId ? Number(saleHouseId) : null;
+  const activeBatchForHouse = useMemo(
+    () => (houseIdNum ? dashboard?.batches.find((b) => b.houseId === houseIdNum) ?? null : null),
+    [dashboard, houseIdNum],
+  );
+
+  const closedBatchesForSelection = useMemo(() => {
+    const closed = allBatches.filter((b) => b.status === 'closed');
+    return houseIdNum ? closed.filter((b) => b.houseId === houseIdNum) : closed;
+  }, [allBatches, houseIdNum]);
+
+  useEffect(() => {
+    if (
+      closedBatchId &&
+      !closedBatchesForSelection.some((b) => String(b.id) === closedBatchId)
+    ) {
+      setClosedBatchId('');
+    }
+  }, [closedBatchId, closedBatchesForSelection]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -66,17 +104,23 @@ export function EggDispatchBlock({
       return;
     }
 
-    const houseIdOrNull = saleHouseId ? Number(saleHouseId) : null;
-    const matchedBatch = houseIdOrNull
-      ? dashboard?.batches.find((b) => b.houseId === houseIdOrNull) ?? null
+    const selectedClosedBatch = closedBatchId
+      ? closedBatchesForSelection.find((b) => String(b.id) === closedBatchId) ?? null
       : null;
+
+    const effectiveHouseId = selectedClosedBatch
+      ? selectedClosedBatch.houseId
+      : houseIdNum;
+    const effectiveBatchId = selectedClosedBatch
+      ? selectedClosedBatch.id
+      : (activeBatchForHouse?.id ?? null);
 
     setSaving(true);
     try {
       await createEggSale({
         saleDate,
-        houseId: houseIdOrNull,
-        batchId: matchedBatch?.id ?? null,
+        houseId: effectiveHouseId,
+        batchId: effectiveBatchId,
         quantity: qty,
         vehicleNumber: saleVehicle.trim() || undefined,
         buyerParty: saleBuyer.trim() || undefined,
@@ -86,9 +130,10 @@ export function EggDispatchBlock({
       setSaleVehicle('');
       setSaleBuyer('');
       setSaleNotes('');
+      setClosedBatchId('');
       setFeedback({
         type: 'success',
-        message: `Dispatched ${formatNumber(qty)} Hatching Eggs (${saleDate}).`,
+        message: `Dispatched ${formatNumber(qty)} Hatching Eggs (${saleDate})${selectedClosedBatch ? ` · ${selectedClosedBatch.batchCode}` : ''}.`,
       });
       await onRefreshContext();
     } catch (err) {
@@ -170,6 +215,46 @@ export function EggDispatchBlock({
               </select>
             </div>
           </div>
+
+          {/* Optional Closed Batch selector for late cold-room clearance */}
+          {closedBatchesForSelection.length > 0 && (!activeBatchForHouse || remainingHeStock <= 0) && (
+            <div>
+              <label
+                htmlFor="sale-closed-batch"
+                className="block text-xs font-medium text-foreground"
+              >
+                Closed Batch — Late Cold-Room Clearance (Optional)
+              </label>
+              <select
+                id="sale-closed-batch"
+                value={closedBatchId}
+                onChange={(e) => setClosedBatchId(e.target.value)}
+                className="mt-1 min-h-[44px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              >
+                <option value="">None (Use Active / Live Cold Room)</option>
+                {closedBatchesForSelection.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.batchCode} — {b.houseName} (Closed {b.closedDate || ''})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Subtle warning if dispatching against 0 live active HE Stock */}
+          {!closedBatchId && remainingHeStock <= 0 && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>
+                Live active HE Stock is currently <strong>{formatNumber(remainingHeStock)}</strong>.
+                If clearing leftover eggs from a closed batch, select that closed batch above so
+                live stock does not go negative.
+              </span>
+            </div>
+          )}
 
           <div>
             <label htmlFor="sale-qty" className="block text-xs font-semibold text-foreground">
