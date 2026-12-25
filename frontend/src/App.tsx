@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Analytics } from '@vercel/analytics/react';
 import { AppLoader } from './components/common/AppLoader';
 import { AppLayout } from './components/layout/AppLayout';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -100,6 +101,7 @@ export function App() {
     <AuthProvider>
       <BrowserRouter>
         <AuthenticatedRoutes />
+        <Analytics />
       </BrowserRouter>
     </AuthProvider>
   );
