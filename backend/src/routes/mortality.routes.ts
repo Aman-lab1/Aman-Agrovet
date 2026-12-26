@@ -11,7 +11,7 @@ const router = Router();
 
 router.use(requireAuth);
 
-router.get('/', listMortality);
+router.get('/', requireOwner, listMortality);
 router.post('/', createMortality);
 router.patch('/:id', requireOwner, updateMortality);
 router.delete('/:id', requireOwner, deleteMortality);

@@ -422,7 +422,7 @@ export async function voidEggProduction(
     const actor = req.user!;
     const id = Number(req.params.id);
     const version = Number(req.body?.version);
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const reason = sanitizeOptionalText(req.body?.reason, 'reason', 500) ?? '';
 
     if (!Number.isInteger(id) || id <= 0) {
       throw new HttpError(400, 'Invalid egg production record ID.');

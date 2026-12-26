@@ -40,7 +40,7 @@ import {
   type ReportExportContext,
   type ReportTab,
 } from '../../utils/reportExports';
-import { BatchSummaryStrip } from './BatchSummaryStrip';
+import { BatchPerformanceCard, BatchSummaryStrip } from './BatchSummaryStrip';
 import { EggsReportTab } from './EggsReportTab';
 import { FeedReportTab } from './FeedReportTab';
 import { MortalityReportTab } from './MortalityReportTab';
@@ -277,12 +277,16 @@ export function ReportsPage() {
 
     const tabsToLoad: ReportTab[] = [];
     if (selectedBatchId !== 'all') {
-      // BatchSummaryStrip displays Eggs, Feed Consumed, and Mortality together
+      // BatchSummaryStrip + bottom 11-KPI card display Eggs, Feed, and Mortality together
       for (const t of ['eggs', 'feed', 'mortality'] as const) {
         if (!loadedTabsRef.current.has(t)) tabsToLoad.push(t);
       }
-    } else if (!loadedTabsRef.current.has(activeTab)) {
-      tabsToLoad.push(activeTab);
+    } else {
+      // Always include activeTab plus eggs & feed slices so the bottom 11-KPI card is accurate
+      const needed = new Set<ReportTab>([activeTab, 'eggs', 'feed']);
+      for (const t of needed) {
+        if (!loadedTabsRef.current.has(t)) tabsToLoad.push(t);
+      }
     }
 
     if (tabsToLoad.length === 0) {
@@ -355,6 +359,20 @@ export function ReportsPage() {
 
   const activeBatchesList = useMemo(() => batches.filter((b) => b.status === 'active'), [batches]);
   const closedBatchesList = useMemo(() => batches.filter((b) => b.status !== 'active'), [batches]);
+
+  const matchingActiveBatches = useMemo(
+    () =>
+      activeBatchesList.filter(
+        (b) => selectedHouseId === 'all' || String(b.houseId) === selectedHouseId,
+      ),
+    [activeBatchesList, selectedHouseId],
+  );
+
+  const performanceInitialFemales = selectedBatch
+    ? selectedBatch.initialFemales
+    : matchingActiveBatches.reduce((acc, b) => acc + b.initialFemales, 0);
+
+  const showPerformanceCard = Boolean(selectedBatch || matchingActiveBatches.length > 0);
 
   const eggTotals = useMemo(
     () =>
@@ -501,7 +519,21 @@ export function ReportsPage() {
     setExportError(null);
     setExporting('pdf');
     try {
-      await exportReportPdf(activeTab, buildExportContext());
+      const overrides: Partial<ReportExportContext> = {};
+      if (activeTab === 'eggs' && !loadedTabsRef.current.has('feed')) {
+        const feedData = await fetchTabSlice('feed');
+        loadedTabsRef.current.add('feed');
+        if ('feedConsumption' in feedData) {
+          overrides.feedConsumption = feedData.feedConsumption;
+          overrides.feedReportRows = buildFeedReportRows(
+            feedData.feedStockSummary ?? [],
+            feedData.feedStockEntries ?? [],
+            feedData.feedConsumption ?? [],
+            selectedBatch,
+          );
+        }
+      }
+      await exportReportPdf(activeTab, buildExportContext(overrides));
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'Failed to export PDF');
     } finally {
@@ -836,6 +868,20 @@ export function ReportsPage() {
               batchMap={batchMap}
               onEditMortality={(record) => setEditTarget({ kind: 'mortality', record })}
               onDeleteMortality={(record) => setDeleteTarget({ kind: 'mortality', record })}
+            />
+          )}
+
+          {/* Green 11-KPI Batch Performance Summary Card at the bottom (below KPIs, Charts, Tables) */}
+          {showPerformanceCard && (
+            <BatchPerformanceCard
+              title={
+                selectedBatch
+                  ? `Batch Performance Summary · ${selectedBatch.batchCode}`
+                  : 'Active Batches Performance Summary'
+              }
+              initialHousedFemales={performanceInitialFemales}
+              eggTotals={eggTotals}
+              feedTotals={feedTotals}
             />
           )}
         </>

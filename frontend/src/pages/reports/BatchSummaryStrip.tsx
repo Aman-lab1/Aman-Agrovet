@@ -45,14 +45,8 @@ export function BatchSummaryStrip({
   feedTotals,
   mortalityTotals,
 }: BatchSummaryStripProps) {
-  const periodDispatched = eggSalesSummary?.periodHeDispatched ?? eggSalesSummary?.totalHeDispatched ?? 0;
-  const performanceKpis = computeBatchPerformanceKpis({
-    femaleFeedKg: feedTotals.femaleKg,
-    maleFeedKg: feedTotals.maleKg,
-    totalEggs: eggTotals.total,
-    totalHe: eggTotals.hatching,
-    initialHousedFemales: selectedBatch.initialFemales,
-  });
+  const periodDispatched =
+    eggSalesSummary?.periodHeDispatched ?? eggSalesSummary?.totalHeDispatched ?? 0;
 
   return (
     <section
@@ -237,29 +231,59 @@ export function BatchSummaryStrip({
           </dl>
         </div>
       </div>
+    </section>
+  );
+}
 
-      {/* Green-Box Batch Performance Summary Card (11 Layer KPIs) */}
-      <div className="mt-4 rounded-xl border border-primary/35 bg-primary/[0.05] p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-primary/20 pb-2">
-          <h3 className="font-display text-xs font-bold uppercase tracking-wide text-primary">
-            Batch Performance Summary
-          </h3>
-          <span className="font-mono text-[11px] text-muted">
-            Base: {formatNumber(selectedBatch.initialFemales)} Housed Females
-          </span>
-        </div>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 lg:grid-cols-4">
-          {performanceKpis.map((kpi) => (
-            <div
-              key={kpi.label}
-              className="rounded-lg border border-primary/15 bg-surface/90 px-3 py-2"
-            >
-              <dt className="text-[11px] font-medium text-muted">{kpi.label}</dt>
-              <dd className="mt-0.5 font-mono text-sm font-bold text-primary">{kpi.value}</dd>
-            </div>
-          ))}
-        </dl>
+interface BatchPerformanceCardProps {
+  title?: string;
+  initialHousedFemales: number;
+  eggTotals: EggTotals;
+  feedTotals: FeedTotals;
+}
+
+/**
+ * Green-tinted 11-KPI Batch Performance Summary Card rendered at the bottom of Reports
+ * (below KPIs, Charts, and Paginated Data Tables).
+ */
+export function BatchPerformanceCard({
+  title = 'Batch Performance Summary',
+  initialHousedFemales,
+  eggTotals,
+  feedTotals,
+}: BatchPerformanceCardProps) {
+  const performanceKpis = computeBatchPerformanceKpis({
+    femaleFeedKg: feedTotals.femaleKg,
+    maleFeedKg: feedTotals.maleKg,
+    totalEggs: eggTotals.total,
+    totalHe: eggTotals.hatching,
+    initialHousedFemales,
+  });
+
+  return (
+    <section
+      aria-label="Batch Performance Summary"
+      className="rounded-xl border border-primary/35 bg-primary/[0.05] p-4 shadow-sm sm:p-5"
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-primary/20 pb-2">
+        <h3 className="font-display text-xs font-bold uppercase tracking-wide text-primary">
+          {title}
+        </h3>
+        <span className="font-mono text-[11px] text-muted">
+          Base: {formatNumber(initialHousedFemales)} Housed Females
+        </span>
       </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 lg:grid-cols-4">
+        {performanceKpis.map((kpi) => (
+          <div
+            key={kpi.label}
+            className="rounded-lg border border-primary/15 bg-surface/90 px-3 py-2"
+          >
+            <dt className="text-[11px] font-medium text-muted">{kpi.label}</dt>
+            <dd className="mt-0.5 font-mono text-sm font-bold text-primary">{kpi.value}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }

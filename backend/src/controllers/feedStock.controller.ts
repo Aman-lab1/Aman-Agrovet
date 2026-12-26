@@ -208,12 +208,10 @@ export async function updateFeedStock(
     const version = Number(req.body?.version);
     const birdSex = parseBirdSex(req.body?.birdSex);
     const feedType =
-      typeof req.body?.feedType === 'string' && req.body.feedType.trim()
-        ? req.body.feedType.trim()
-        : 'Breeder Feed';
+      sanitizeOptionalText(req.body?.feedType, 'feedType', 80) ?? 'Breeder Feed';
     const quantityKg = normalizeQuantityKg(req.body?.quantityKg ?? req.body?.quantity);
-    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
+    const reason = sanitizeOptionalText(req.body?.reason, 'reason', 500) ?? '';
 
     if (!Number.isInteger(id) || id <= 0) {
       throw new HttpError(400, 'Invalid feed stock record ID.');

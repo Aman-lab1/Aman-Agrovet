@@ -243,11 +243,9 @@ export async function updateMortality(
     const femaleCulls = parseNonNegativeInt(req.body?.femaleCulls, 'femaleCulls', 0);
     const maleCulls = parseNonNegativeInt(req.body?.maleCulls, 'maleCulls', 0);
     const reasonCategory =
-      typeof req.body?.reasonCategory === 'string' && req.body.reasonCategory.trim()
-        ? req.body.reasonCategory.trim()
-        : 'General';
-    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() || null : null;
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+      sanitizeOptionalText(req.body?.reasonCategory, 'reasonCategory', 80) ?? 'General';
+    const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
+    const reason = sanitizeOptionalText(req.body?.reason, 'reason', 500) ?? '';
 
     if (!Number.isInteger(id) || id <= 0) {
       throw new HttpError(400, 'Invalid mortality record ID.');

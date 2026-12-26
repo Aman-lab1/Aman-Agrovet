@@ -11,7 +11,7 @@ const router = Router();
 
 router.use(requireAuth);
 
-router.get('/', listFeedConsumption);
+router.get('/', requireOwner, listFeedConsumption);
 router.post('/', createFeedConsumption);
 router.patch('/:id', requireOwner, updateFeedConsumption);
 router.delete('/:id', requireOwner, deleteFeedConsumption);

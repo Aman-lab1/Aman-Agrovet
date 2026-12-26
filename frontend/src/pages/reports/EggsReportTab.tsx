@@ -36,11 +36,11 @@ export function EggsReportTab({
 
   useEffect(() => {
     setEggPage(1);
-  }, [eggRecords.length, eggPageSize]);
+  }, [eggRecords, eggPageSize]);
 
   useEffect(() => {
     setSalesPage(1);
-  }, [eggSales.length, salesPageSize]);
+  }, [eggSales, salesPageSize]);
 
   const pagedEggs = useMemo(() => {
     const start = (eggPage - 1) * eggPageSize;

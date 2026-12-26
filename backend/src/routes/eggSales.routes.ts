@@ -13,7 +13,7 @@ const router = Router();
 router.use(requireAuth);
 
 router.get('/summary', getEggSalesSummary);
-router.get('/', listEggSales);
+router.get('/', requireOwner, listEggSales);
 router.post('/', createEggSale);
 router.patch('/:id', requireOwner, updateEggSale);
 router.delete('/:id', requireOwner, deleteEggSale);

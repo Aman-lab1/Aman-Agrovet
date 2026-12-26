@@ -24,7 +24,7 @@ export function FeedReportTab({
 
   useEffect(() => {
     setPage(1);
-  }, [feedConsumption.length, pageSize]);
+  }, [feedConsumption, pageSize]);
 
   const pagedFeed = useMemo(() => {
     const start = (page - 1) * pageSize;

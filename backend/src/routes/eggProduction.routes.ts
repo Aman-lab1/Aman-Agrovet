@@ -11,7 +11,7 @@ const router = Router();
 
 router.use(requireAuth);
 
-router.get('/', listEggProduction);
+router.get('/', requireOwner, listEggProduction);
 router.post('/', createEggProduction);
 router.patch('/:id', requireOwner, updateEggProduction);
 router.patch('/:id/void', requireOwner, voidEggProduction);

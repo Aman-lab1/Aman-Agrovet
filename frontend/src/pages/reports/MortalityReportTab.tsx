@@ -26,7 +26,7 @@ export function MortalityReportTab({
 
   useEffect(() => {
     setPage(1);
-  }, [mortalityRecords.length, pageSize]);
+  }, [mortalityRecords, pageSize]);
 
   const pagedMortality = useMemo(() => {
     const start = (page - 1) * pageSize;

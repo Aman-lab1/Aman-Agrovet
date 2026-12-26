@@ -12,7 +12,7 @@ const router = Router();
 router.use(requireAuth);
 
 router.get('/summary', getFeedStockSummary);
-router.get('/', listFeedStock);
+router.get('/', requireOwner, listFeedStock);
 router.post('/', createFeedStock);
 router.patch('/:id', requireOwner, updateFeedStock);
 
