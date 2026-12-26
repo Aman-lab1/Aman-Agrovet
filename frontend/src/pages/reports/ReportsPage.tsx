@@ -1,10 +1,14 @@
 import { Download, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
 import { RefreshingBar, TableSkeleton } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
 import {
+  deleteEggSale,
+  deleteFeedConsumption,
+  deleteMortality,
   fetchBatches,
   fetchEggProduction,
   fetchEggSales,
@@ -14,6 +18,7 @@ import {
   fetchFeedStockSummary,
   fetchHouses,
   fetchMortality,
+  voidEggProduction,
 } from '../../services/apiClient';
 import type {
   EggProductionRecord,
@@ -39,6 +44,7 @@ import { BatchSummaryStrip } from './BatchSummaryStrip';
 import { EggsReportTab } from './EggsReportTab';
 import { FeedReportTab } from './FeedReportTab';
 import { MortalityReportTab } from './MortalityReportTab';
+import { RecordEditModal, type EditableReportRecord } from './RecordEditModal';
 
 type RangePreset = 'today' | 'last_7_days' | 'this_month' | 'cumulative' | 'custom';
 
@@ -161,12 +167,20 @@ export function ReportsPage() {
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<'csv' | 'xlsx' | 'pdf' | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [actionBanner, setActionBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [editTarget, setEditTarget] = useState<EditableReportRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EditableReportRecord | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   // Track which tabs have been loaded for the current filter key so switching tabs is lazy
   const loadedFilterKeyRef = useRef<string>('');
   const loadedTabsRef = useRef<Set<ReportTab>>(new Set());
 
-  const filterKey = `${selectedHouseId}|${selectedBatchId}|${rangePreset}|${customStart}|${customEnd}`;
+  const filterKey = `${selectedHouseId}|${selectedBatchId}|${rangePreset}|${customStart}|${customEnd}|${reloadNonce}`;
 
   const getQueryParams = useCallback(() => {
     const batchIdNum = selectedBatchId === 'all' ? undefined : Number(selectedBatchId);
@@ -210,7 +224,8 @@ export function ReportsPage() {
           fetchEggSalesSummary({
             houseId: houseIdNum,
             batchId: batchIdNum,
-            includeClosed: batchIdNum === undefined,
+            startDate,
+            endDate,
           }),
         ]);
         setEggRecords(eggsList);
@@ -415,6 +430,11 @@ export function ReportsPage() {
       houseLabel,
       batchLabel,
       batchSlug,
+      initialHousedFemales: selectedBatch
+        ? selectedBatch.initialFemales
+        : activeBatchesList
+            .filter((b) => selectedHouseId === 'all' || String(b.houseId) === selectedHouseId)
+            .reduce((acc, b) => acc + b.initialFemales, 0),
       eggRecords,
       eggSales,
       eggSalesSummary,
@@ -486,6 +506,61 @@ export function ReportsPage() {
       setExportError(err instanceof Error ? err.message : 'Failed to export PDF');
     } finally {
       setExporting(null);
+    }
+  };
+
+  const handleConfirmDelete = async (reason: string) => {
+    if (!deleteTarget) return;
+    setDeleteBusy(true);
+    setActionBanner(null);
+    const effectiveReason = reason.trim() || 'Deleted by Business Owner';
+    try {
+      if (deleteTarget.kind === 'egg') {
+        await voidEggProduction(deleteTarget.record.id, {
+          version: deleteTarget.record.version,
+          reason: effectiveReason,
+        });
+        setActionBanner({
+          type: 'success',
+          text: `Deleted egg log (${deleteTarget.record.collectionDate}).`,
+        });
+      } else if (deleteTarget.kind === 'sale') {
+        await deleteEggSale(deleteTarget.record.id, {
+          version: deleteTarget.record.version,
+          reason: effectiveReason,
+        });
+        setActionBanner({
+          type: 'success',
+          text: `Deleted HE dispatch (${deleteTarget.record.saleDate}).`,
+        });
+      } else if (deleteTarget.kind === 'feed') {
+        await deleteFeedConsumption(deleteTarget.record.id, {
+          version: deleteTarget.record.version,
+          reason: effectiveReason,
+        });
+        setActionBanner({
+          type: 'success',
+          text: `Deleted feed log (${deleteTarget.record.feedDate}).`,
+        });
+      } else {
+        await deleteMortality(deleteTarget.record.id, {
+          version: deleteTarget.record.version,
+          reason: effectiveReason,
+        });
+        setActionBanner({
+          type: 'success',
+          text: `Deleted mortality & culls log (${deleteTarget.record.mortalityDate}).`,
+        });
+      }
+      setDeleteTarget(null);
+      setReloadNonce((n) => n + 1);
+    } catch (err) {
+      setActionBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to delete record.',
+      });
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -705,6 +780,19 @@ export function ReportsPage() {
           </div>
         )}
 
+      {actionBanner && (
+        <div
+          role="status"
+          className={`rounded-lg border px-4 py-3 text-xs font-medium ${
+            actionBanner.type === 'success'
+              ? 'border-status-nominal/40 bg-surface text-status-nominal'
+              : 'border-status-alert/40 bg-surface text-status-alert'
+          }`}
+        >
+          {actionBanner.text}
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -725,6 +813,10 @@ export function ReportsPage() {
               eggTotals={eggTotals}
               eggSales={eggSales}
               eggSalesSummary={eggSalesSummary}
+              onEditEgg={(record) => setEditTarget({ kind: 'egg', record })}
+              onDeleteEgg={(record) => setDeleteTarget({ kind: 'egg', record })}
+              onEditSale={(record) => setEditTarget({ kind: 'sale', record })}
+              onDeleteSale={(record) => setDeleteTarget({ kind: 'sale', record })}
             />
           )}
 
@@ -732,6 +824,8 @@ export function ReportsPage() {
             <FeedReportTab
               feedReportRows={feedReportRows}
               feedConsumption={feedConsumption}
+              onEditFeed={(record) => setEditTarget({ kind: 'feed', record })}
+              onDeleteFeed={(record) => setDeleteTarget({ kind: 'feed', record })}
             />
           )}
 
@@ -740,10 +834,46 @@ export function ReportsPage() {
               mortalityRecords={mortalityRecords}
               mortalityTotals={mortalityTotals}
               batchMap={batchMap}
+              onEditMortality={(record) => setEditTarget({ kind: 'mortality', record })}
+              onDeleteMortality={(record) => setDeleteTarget({ kind: 'mortality', record })}
             />
           )}
         </>
       )}
+
+      <RecordEditModal
+        target={editTarget}
+        onClose={() => setEditTarget(null)}
+        onSaved={(message) => {
+          setEditTarget(null);
+          setActionBanner({ type: 'success', text: message });
+          setReloadNonce((n) => n + 1);
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Record"
+        description={
+          deleteTarget?.kind === 'egg'
+            ? `Delete egg log (${deleteTarget.record.collectionDate})? Remaining HE stock and totals will automatically recalculate.`
+            : deleteTarget?.kind === 'sale'
+              ? `Delete HE dispatch of ${deleteTarget.record.quantity} HE (${deleteTarget.record.saleDate})? Remaining HE stock will automatically recalculate.`
+              : deleteTarget?.kind === 'feed'
+                ? `Delete feed log of ${deleteTarget.record.quantityKg} kg (${deleteTarget.record.feedDate})? Remaining feed stock will automatically recalculate.`
+                : deleteTarget?.kind === 'mortality'
+                  ? `Delete mortality & culls log (${deleteTarget.record.mortalityDate})? Live bird counts will automatically restore.`
+                  : ''
+        }
+        confirmLabel="Delete Record"
+        variant="danger"
+        showReasonInput
+        reasonLabel="Reason"
+        reasonPlaceholder="e.g., Duplicate entry"
+        busy={deleteBusy}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

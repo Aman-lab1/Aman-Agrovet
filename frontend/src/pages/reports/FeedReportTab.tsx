@@ -1,3 +1,6 @@
+import { Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { PaginationBar } from '../../components/common/PaginationBar';
 import type { FeedConsumptionRecord } from '../../types';
 import { formatNumber } from '../../utils/flockMath';
 import type { FeedReportRow } from '../../utils/reportExports';
@@ -6,9 +9,28 @@ import { FeedCharts } from './ReportCharts';
 interface FeedReportTabProps {
   feedReportRows: FeedReportRow[];
   feedConsumption: FeedConsumptionRecord[];
+  onEditFeed: (record: FeedConsumptionRecord) => void;
+  onDeleteFeed: (record: FeedConsumptionRecord) => void;
 }
 
-export function FeedReportTab({ feedReportRows, feedConsumption }: FeedReportTabProps) {
+export function FeedReportTab({
+  feedReportRows,
+  feedConsumption,
+  onEditFeed,
+  onDeleteFeed,
+}: FeedReportTabProps) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
+  useEffect(() => {
+    setPage(1);
+  }, [feedConsumption.length, pageSize]);
+
+  const pagedFeed = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return feedConsumption.slice(start, start + pageSize);
+  }, [feedConsumption, page, pageSize]);
+
   return (
     <div className="space-y-6">
       <FeedCharts summaryRows={feedReportRows} consumptionRecords={feedConsumption} />
@@ -95,17 +117,18 @@ export function FeedReportTab({ feedReportRows, feedConsumption }: FeedReportTab
                 <th className="px-4 py-2.5 text-right">Feed Given (kg)</th>
                 <th className="px-4 py-2.5 text-right">Opening Birds</th>
                 <th className="px-4 py-2.5 text-right">g/bird</th>
+                <th className="px-4 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border font-mono">
-              {feedConsumption.length === 0 ? (
+              {pagedFeed.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center font-sans text-muted">
+                  <td colSpan={7} className="px-4 py-6 text-center font-sans text-muted">
                     No feed consumption records in the selected range.
                   </td>
                 </tr>
               ) : (
-                feedConsumption.map((c) => (
+                pagedFeed.map((c) => (
                   <tr key={c.id} className="hover:bg-background/50">
                     <td className="px-4 py-2.5">{c.feedDate}</td>
                     <td className="px-4 py-2.5 font-sans font-medium text-foreground">
@@ -124,12 +147,40 @@ export function FeedReportTab({ feedReportRows, feedConsumption }: FeedReportTab
                     <td className="px-4 py-2.5 text-right font-semibold text-primary">
                       {c.gramsPerBird ? `${c.gramsPerBird.toFixed(1)} g` : '—'}
                     </td>
+                    <td className="whitespace-nowrap px-4 py-2 text-right font-sans">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditFeed(c)}
+                          className="inline-flex min-h-[30px] items-center gap-1 rounded border border-border bg-background px-2 text-[11px] font-semibold text-foreground hover:border-primary/40 hover:text-primary"
+                        >
+                          <Pencil className="h-3 w-3" aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteFeed(c)}
+                          aria-label={`Delete feed log ${c.feedDate}`}
+                          className="inline-flex min-h-[30px] items-center rounded border border-status-alert/30 bg-background px-2 text-[11px] font-semibold text-status-alert hover:bg-status-alert/5"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
         </div>
+
+        <PaginationBar
+          totalItems={feedConsumption.length}
+          currentPage={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       </section>
     </div>
   );

@@ -512,6 +512,16 @@ export async function updateFeedConsumption(
   return data.record;
 }
 
+export async function deleteFeedConsumption(
+  id: number,
+  payload: { version: number; reason: string },
+): Promise<void> {
+  await apiRequest(`/feed-consumption/${id}`, {
+    method: 'DELETE',
+    body: JSON.stringify(payload),
+  });
+}
+
 // Feed Stock (Inward + Remaining Summary)
 export async function fetchFeedStock(params?: {
   houseId?: number;
@@ -644,6 +654,16 @@ export async function updateMortality(
   return data.record;
 }
 
+export async function deleteMortality(
+  id: number,
+  payload: { version: number; reason: string },
+): Promise<void> {
+  await apiRequest(`/mortality/${id}`, {
+    method: 'DELETE',
+    body: JSON.stringify(payload),
+  });
+}
+
 // Egg Sales (Hatching Egg Dispatches)
 export async function fetchEggSales(params?: {
   houseId?: number;
@@ -663,12 +683,14 @@ export async function fetchEggSales(params?: {
 export async function fetchEggSalesSummary(params?: {
   houseId?: number;
   batchId?: number;
-  includeClosed?: boolean;
+  startDate?: string;
+  endDate?: string;
 }): Promise<EggSalesSummary> {
   const query = new URLSearchParams();
   if (params?.houseId) query.set('houseId', String(params.houseId));
   if (params?.batchId) query.set('batchId', String(params.batchId));
-  if (params?.includeClosed) query.set('includeClosed', 'true');
+  if (params?.startDate) query.set('startDate', params.startDate);
+  if (params?.endDate) query.set('endDate', params.endDate);
   const qs = query.toString();
   return apiRequest<EggSalesSummary>(`/egg-sales/summary${qs ? `?${qs}` : ''}`);
 }
@@ -708,6 +730,16 @@ export async function updateEggSale(
     body: JSON.stringify(payload),
   });
   return data.record;
+}
+
+export async function deleteEggSale(
+  id: number,
+  payload: { version: number; reason: string },
+): Promise<void> {
+  await apiRequest(`/egg-sales/${id}`, {
+    method: 'DELETE',
+    body: JSON.stringify(payload),
+  });
 }
 
 // Phase 5: Live Dashboard

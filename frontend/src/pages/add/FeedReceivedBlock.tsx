@@ -148,6 +148,14 @@ export function FeedReceivedBlock({
 
       {open && (
         <form onSubmit={handleSubmit} className="space-y-4 border-t border-border p-4">
+          {stockHouseNum &&
+            !dashboard?.batches.some((b) => b.houseId === stockHouseNum) && (
+              <div className="rounded-lg border border-primary/25 bg-primary/[0.04] px-3.5 py-2 text-xs text-foreground">
+                No active batch in this house — delivery will be added directly to house feed
+                inventory for the upcoming batch.
+              </div>
+            )}
+
           {stockHouseFemaleRem !== null && stockHouseMaleRem !== null && (
             <div className="flex items-center justify-between rounded-lg border border-border bg-background px-3.5 py-2 text-xs">
               <span className="text-muted">Current Remaining Stock</span>

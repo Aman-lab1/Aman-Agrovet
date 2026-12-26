@@ -48,3 +48,70 @@ export function getTodayIsoDate(): string {
   const day = String(now.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+export interface BatchPerformanceKpiRow {
+  label: string;
+  value: string;
+}
+
+function safeDivideFixed(numerator: number, denominator: number, decimals = 2): string {
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator <= 0) {
+    return 'N/A';
+  }
+  const result = numerator / denominator;
+  return Number.isFinite(result) ? result.toFixed(decimals) : 'N/A';
+}
+
+/**
+ * Computes the 11 standard breeder/layer performance KPIs with zero-division safety
+ * (always returns 'N/A' instead of NaN or Infinity).
+ */
+export function computeBatchPerformanceKpis(input: {
+  femaleFeedKg: number;
+  maleFeedKg: number;
+  totalEggs: number;
+  totalHe: number;
+  initialHousedFemales: number;
+  totalChicks?: number;
+}): BatchPerformanceKpiRow[] {
+  const totalFeedKg = input.femaleFeedKg + input.maleFeedKg;
+  const totalChicks = input.totalChicks ?? 0;
+
+  return [
+    { label: 'Total Female Feed (Kg)', value: input.femaleFeedKg.toFixed(2) },
+    { label: 'Total Male Feed (Kg)', value: input.maleFeedKg.toFixed(2) },
+    { label: 'Total Feed (Kg)', value: totalFeedKg.toFixed(2) },
+    {
+      label: 'Total Feed (Kg) / Henhoused',
+      value: safeDivideFixed(totalFeedKg, input.initialHousedFemales, 2),
+    },
+    {
+      label: 'Total Eggs / Female',
+      value: safeDivideFixed(input.totalEggs, input.initialHousedFemales, 2),
+    },
+    {
+      label: 'Hatching Eggs / Female',
+      value: safeDivideFixed(input.totalHe, input.initialHousedFemales, 2),
+    },
+    {
+      label: 'Hatching Egg %',
+      value: formatPercent(input.totalHe, input.totalEggs),
+    },
+    {
+      label: 'Chicks / Female',
+      value: totalChicks > 0 ? safeDivideFixed(totalChicks, input.initialHousedFemales, 2) : 'N/A',
+    },
+    {
+      label: 'Feed (g) / HHE',
+      value: safeDivideFixed(totalFeedKg * 1000, input.totalEggs, 2),
+    },
+    {
+      label: 'Feed (g) / HHHE',
+      value: safeDivideFixed(totalFeedKg * 1000, input.totalHe, 2),
+    },
+    {
+      label: 'Feed (g) / Chick',
+      value: totalChicks > 0 ? safeDivideFixed(totalFeedKg * 1000, totalChicks, 2) : 'N/A',
+    },
+  ];
+}

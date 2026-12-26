@@ -30,7 +30,7 @@ export const NAV_ITEMS: NavItem[] = [
   {
     id: 'add',
     label: '+ Add Data',
-    shortLabel: '+ Add',
+    shortLabel: 'Add',
     path: '/add',
     icon: Plus,
     isCenterCta: true,

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   createEggSale,
+  deleteEggSale,
   getEggSalesSummary,
   listEggSales,
   updateEggSale,
@@ -15,5 +16,6 @@ router.get('/summary', getEggSalesSummary);
 router.get('/', listEggSales);
 router.post('/', createEggSale);
 router.patch('/:id', requireOwner, updateEggSale);
+router.delete('/:id', requireOwner, deleteEggSale);
 
 export default router;

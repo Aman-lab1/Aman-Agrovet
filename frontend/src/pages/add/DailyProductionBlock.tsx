@@ -56,8 +56,9 @@ export function DailyProductionBlock({
   const [jumboEggs, setJumboEggs] = useState('');
   const [crackEggs, setCrackEggs] = useState('');
   const [kachaEggs, setKachaEggs] = useState('');
-  const [femaleFeedKg, setFemaleFeedKg] = useState('');
-  const [maleFeedKg, setMaleFeedKg] = useState('');
+  const [femaleFeedInput, setFemaleFeedInput] = useState('');
+  const [maleFeedInput, setMaleFeedInput] = useState('');
+  const [feedInputMode, setFeedInputMode] = useState<'g_per_bird' | 'kg'>('g_per_bird');
   const [dailyNotes, setDailyNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -87,8 +88,27 @@ export function DailyProductionBlock({
   const crackPlusKacha = crackVal + kachaVal;
   const totalEggsLive = heVal + comPlusJumbo + crackPlusKacha;
 
-  const femaleKgNum = parseNonNegFloat(femaleFeedKg);
-  const maleKgNum = parseNonNegFloat(maleFeedKg);
+  const rawFemaleFeedNum = parseNonNegFloat(femaleFeedInput);
+  const rawMaleFeedNum = parseNonNegFloat(maleFeedInput);
+
+  // Compute effective feed kg & g/bird regardless of input mode
+  const femaleKgNum =
+    rawFemaleFeedNum < 0
+      ? -1
+      : feedInputMode === 'g_per_bird'
+        ? openingLiveFemales > 0
+          ? Number(((rawFemaleFeedNum * openingLiveFemales) / 1000).toFixed(2))
+          : 0
+        : rawFemaleFeedNum;
+  const maleKgNum =
+    rawMaleFeedNum < 0
+      ? -1
+      : feedInputMode === 'g_per_bird'
+        ? openingLiveMales > 0
+          ? Number(((rawMaleFeedNum * openingLiveMales) / 1000).toFixed(2))
+          : 0
+        : rawMaleFeedNum;
+
   const totalFeedLiveKg = Math.max(0, femaleKgNum) + Math.max(0, maleKgNum);
   const totalDeadLive =
     Math.max(0, parseNonNegInt(femaleMortality)) +
@@ -103,6 +123,18 @@ export function DailyProductionBlock({
     maleKgNum > 0 && openingLiveMales > 0
       ? ((maleKgNum * 1000) / openingLiveMales).toFixed(1)
       : null;
+
+  const handleToggleFeedMode = (nextMode: 'g_per_bird' | 'kg') => {
+    if (nextMode === feedInputMode) return;
+    if (nextMode === 'kg') {
+      setFemaleFeedInput(femaleKgNum > 0 ? femaleKgNum.toFixed(2) : '');
+      setMaleFeedInput(maleKgNum > 0 ? maleKgNum.toFixed(2) : '');
+    } else {
+      setFemaleFeedInput(femaleGramsPerBird ?? '');
+      setMaleFeedInput(maleGramsPerBird ?? '');
+    }
+    setFeedInputMode(nextMode);
+  };
 
   const submitDailyProduction = async (allowDuplicate: boolean, skipSanityCheck = false) => {
     setErrorMsg(null);
@@ -123,8 +155,8 @@ export function DailyProductionBlock({
     const jumbo = parseNonNegInt(jumboEggs);
     const crack = parseNonNegInt(crackEggs);
     const kacha = parseNonNegInt(kachaEggs);
-    const fFeed = parseNonNegFloat(femaleFeedKg);
-    const mFeed = parseNonNegFloat(maleFeedKg);
+    const fFeed = femaleKgNum;
+    const mFeed = maleKgNum;
 
     if (
       fMort < 0 ||
@@ -245,8 +277,8 @@ export function DailyProductionBlock({
       setJumboEggs('');
       setCrackEggs('');
       setKachaEggs('');
-      setFemaleFeedKg('');
-      setMaleFeedKg('');
+      setFemaleFeedInput('');
+      setMaleFeedInput('');
       setDailyNotes('');
 
       onSaved({
@@ -558,70 +590,128 @@ export function DailyProductionBlock({
               </div>
             </div>
 
-            {/* Mini-Card 3: Feed Given (Amber-Tinted) */}
+            {/* Mini-Card 3: Feed Given (Amber-Tinted, default g/bird with auto kg) */}
             <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/55 p-3.5">
-              <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-amber-800">
-                  <Wheat className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-amber-900">
-                    Feed Given (kg)
-                  </h3>
-                  <p className="text-[11px] text-muted">Daily feed weight in kilograms</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-amber-800">
+                    <Wheat className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wide text-amber-900">
+                      Feed Given ({feedInputMode === 'g_per_bird' ? 'g/bird → kg' : 'kg'})
+                    </h3>
+                    <p className="text-[11px] text-muted">
+                      {feedInputMode === 'g_per_bird'
+                        ? 'Enter grams per bird; total kg is calculated automatically'
+                        : 'Enter total daily feed weight directly in kilograms'}
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  className="inline-flex rounded-lg border border-amber-300/80 bg-surface p-0.5 text-[11px] font-semibold"
+                  role="group"
+                  aria-label="Feed entry unit"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleToggleFeedMode('g_per_bird')}
+                    className={`rounded-md px-2.5 py-1 transition-colors ${
+                      feedInputMode === 'g_per_bird'
+                        ? 'bg-amber-700 text-white'
+                        : 'text-amber-900 hover:bg-amber-50'
+                    }`}
+                  >
+                    Enter g/bird
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleFeedMode('kg')}
+                    className={`rounded-md px-2.5 py-1 transition-colors ${
+                      feedInputMode === 'kg'
+                        ? 'bg-amber-700 text-white'
+                        : 'text-amber-900 hover:bg-amber-50'
+                    }`}
+                  >
+                    Enter kg directly
+                  </button>
                 </div>
               </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <label
-                      htmlFor="feed-female-kg"
+                      htmlFor="feed-female-input"
                       className="block text-xs font-semibold text-foreground"
                     >
-                      Female Feed (kg)
+                      {feedInputMode === 'g_per_bird'
+                        ? 'Female Feed (g/bird)'
+                        : 'Female Feed (kg)'}
                     </label>
-                    {femaleGramsPerBird && (
-                      <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
-                        {femaleGramsPerBird} g/bird
-                      </span>
+                    {feedInputMode === 'g_per_bird' ? (
+                      femaleKgNum > 0 ? (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+                          = {femaleKgNum.toFixed(2)} kg
+                        </span>
+                      ) : openingLiveFemales === 0 ? (
+                        <span className="text-[10px] text-muted">0 live females</span>
+                      ) : null
+                    ) : (
+                      femaleGramsPerBird && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+                          {femaleGramsPerBird} g/bird
+                        </span>
+                      )
                     )}
                   </div>
                   <input
-                    id="feed-female-kg"
+                    id="feed-female-input"
                     type="number"
                     inputMode="decimal"
                     min={0}
-                    step="0.01"
-                    placeholder="0.00"
-                    value={femaleFeedKg}
-                    onChange={(e) => setFemaleFeedKg(e.target.value)}
+                    step={feedInputMode === 'g_per_bird' ? '0.1' : '0.01'}
+                    placeholder={feedInputMode === 'g_per_bird' ? 'e.g. 155' : '0.00'}
+                    value={femaleFeedInput}
+                    onChange={(e) => setFemaleFeedInput(e.target.value)}
                     className="mt-1 min-h-[46px] w-full rounded-lg border border-amber-200/90 bg-surface px-3 font-mono text-base text-foreground focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                   />
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <label
-                      htmlFor="feed-male-kg"
+                      htmlFor="feed-male-input"
                       className="block text-xs font-semibold text-foreground"
                     >
-                      Male Feed (kg)
+                      {feedInputMode === 'g_per_bird' ? 'Male Feed (g/bird)' : 'Male Feed (kg)'}
                     </label>
-                    {maleGramsPerBird && (
-                      <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
-                        {maleGramsPerBird} g/bird
-                      </span>
+                    {feedInputMode === 'g_per_bird' ? (
+                      maleKgNum > 0 ? (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+                          = {maleKgNum.toFixed(2)} kg
+                        </span>
+                      ) : openingLiveMales === 0 ? (
+                        <span className="text-[10px] text-muted">0 live males</span>
+                      ) : null
+                    ) : (
+                      maleGramsPerBird && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+                          {maleGramsPerBird} g/bird
+                        </span>
+                      )
                     )}
                   </div>
                   <input
-                    id="feed-male-kg"
+                    id="feed-male-input"
                     type="number"
                     inputMode="decimal"
                     min={0}
-                    step="0.01"
-                    placeholder="0.00"
-                    value={maleFeedKg}
-                    onChange={(e) => setMaleFeedKg(e.target.value)}
+                    step={feedInputMode === 'g_per_bird' ? '0.1' : '0.01'}
+                    placeholder={feedInputMode === 'g_per_bird' ? 'e.g. 130' : '0.00'}
+                    value={maleFeedInput}
+                    onChange={(e) => setMaleFeedInput(e.target.value)}
                     className="mt-1 min-h-[46px] w-full rounded-lg border border-amber-200/90 bg-surface px-3 font-mono text-base text-foreground focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                   />
                 </div>

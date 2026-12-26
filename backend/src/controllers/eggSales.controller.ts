@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, lte, or } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/index.js';
 import {
@@ -49,6 +49,9 @@ export async function listEggSales(
     }
     if (batchId && Number.isInteger(batchId) && batchId > 0) {
       conditions.push(eq(eggSales.batchId, batchId));
+    } else {
+      // All Batches view strictly excludes closed-batch dispatches
+      conditions.push(or(isNull(eggSales.batchId), eq(flockBatches.status, 'active'))!);
     }
     if (startDate) {
       conditions.push(gte(eggSales.saleDate, startDate));
@@ -101,9 +104,9 @@ export async function getEggSalesSummary(
   try {
     const houseId = req.query.houseId ? Number(req.query.houseId) : null;
     const batchId = req.query.batchId ? Number(req.query.batchId) : null;
-    const includeClosed =
-      req.query.includeClosed === 'true' || req.query.includeClosed === '1';
-    const summary = await getHeStockSummary({ houseId, batchId, includeClosed });
+    const startDate = parseOptionalIsoDate(req.query.startDate, 'startDate');
+    const endDate = parseOptionalIsoDate(req.query.endDate, 'endDate');
+    const summary = await getHeStockSummary({ houseId, batchId, startDate, endDate });
     res.status(200).json(summary);
   } catch (err) {
     next(err);
@@ -352,6 +355,73 @@ export async function updateEggSale(
     });
 
     res.status(200).json({ record: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteEggSale(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const actor = req.user!;
+    const id = Number(req.params.id);
+    const version = Number(req.body?.version);
+    const reason = sanitizeOptionalText(req.body?.reason, 'reason', 500) ?? '';
+
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new HttpError(400, 'Invalid egg sale record ID.');
+    }
+    if (!Number.isInteger(version) || version < 1) {
+      throw new HttpError(400, 'Valid record version is required.');
+    }
+    if (!reason) {
+      throw new HttpError(400, 'Reason is required when deleting an HE dispatch record.');
+    }
+
+    await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(eggSales)
+        .where(eq(eggSales.id, id))
+        .limit(1);
+
+      if (!existing) {
+        throw new HttpError(404, 'Egg sale record not found.');
+      }
+
+      const [deleted] = await tx
+        .delete(eggSales)
+        .where(and(eq(eggSales.id, id), eq(eggSales.version, version)))
+        .returning();
+
+      if (!deleted) {
+        throw new HttpError(409, 'Egg sale record was modified concurrently. Please refresh.');
+      }
+
+      await writeAuditLog(tx, {
+        actor,
+        action: 'DELETE',
+        entityType: 'egg_sale',
+        entityId: existing.id,
+        summaryText: `${actor.fullName} deleted Hatching Egg Dispatch #${existing.id} (${existing.saleDate}): ${existing.quantity} HE`,
+        previousValues: {
+          saleDate: existing.saleDate,
+          houseId: existing.houseId,
+          batchId: existing.batchId,
+          quantity: existing.quantity,
+          vehicleNumber: existing.vehicleNumber,
+          buyerParty: existing.buyerParty,
+          notes: existing.notes,
+        },
+        updatedValues: null,
+        reason,
+      });
+    });
+
+    res.status(200).json({ deletedId: id });
   } catch (err) {
     next(err);
   }

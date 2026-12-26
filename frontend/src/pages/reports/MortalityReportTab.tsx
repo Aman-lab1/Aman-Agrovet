@@ -1,3 +1,6 @@
+import { Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { PaginationBar } from '../../components/common/PaginationBar';
 import type { FlockBatch, MortalityRecord } from '../../types';
 import { formatNumber, formatPercent } from '../../utils/flockMath';
 import type { MortalityTotals } from './BatchSummaryStrip';
@@ -7,13 +10,29 @@ interface MortalityReportTabProps {
   mortalityRecords: MortalityRecord[];
   mortalityTotals: MortalityTotals;
   batchMap: Map<number, FlockBatch>;
+  onEditMortality: (record: MortalityRecord) => void;
+  onDeleteMortality: (record: MortalityRecord) => void;
 }
 
 export function MortalityReportTab({
   mortalityRecords,
   mortalityTotals,
   batchMap,
+  onEditMortality,
+  onDeleteMortality,
 }: MortalityReportTabProps) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
+  useEffect(() => {
+    setPage(1);
+  }, [mortalityRecords.length, pageSize]);
+
+  const pagedMortality = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return mortalityRecords.slice(start, start + pageSize);
+  }, [mortalityRecords, page, pageSize]);
+
   return (
     <div className="space-y-6">
       <MortalityCharts records={mortalityRecords} batchMap={batchMap} />
@@ -40,17 +59,18 @@ export function MortalityReportTab({
                 <th className="px-3 py-2.5 text-right">Male Culls</th>
                 <th className="px-3 py-2.5 text-right">Total Depletion</th>
                 <th className="px-3 py-2.5 text-right">Depletion %</th>
+                <th className="px-3 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border font-mono">
-              {mortalityRecords.length === 0 ? (
+              {pagedMortality.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center font-sans text-muted">
+                  <td colSpan={9} className="px-4 py-8 text-center font-sans text-muted">
                     No mortality or cull records in the selected range.
                   </td>
                 </tr>
               ) : (
-                mortalityRecords.map((r) => {
+                pagedMortality.map((r) => {
                   const batch = batchMap.get(r.batchId);
                   const initialTotal = batch ? batch.initialFemales + batch.initialMales : 0;
                   const totalDep = r.totalFemaleDepletion + r.totalMaleDepletion;
@@ -71,6 +91,26 @@ export function MortalityReportTab({
                       <td className="px-3 py-2.5 text-right">
                         {formatPercent(totalDep, initialTotal)}
                       </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-sans">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onEditMortality(r)}
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded border border-border bg-background px-2 text-[11px] font-semibold text-foreground hover:border-primary/40 hover:text-primary"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteMortality(r)}
+                            aria-label={`Delete mortality log ${r.mortalityDate}`}
+                            className="inline-flex min-h-[30px] items-center rounded border border-status-alert/30 bg-background px-2 text-[11px] font-semibold text-status-alert hover:bg-status-alert/5"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })
@@ -90,11 +130,20 @@ export function MortalityReportTab({
                     {mortalityTotals.total}
                   </td>
                   <td className="px-3 py-2.5 text-right">—</td>
+                  <td className="px-3 py-2.5" />
                 </tr>
               </tfoot>
             )}
           </table>
         </div>
+
+        <PaginationBar
+          totalItems={mortalityRecords.length}
+          currentPage={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       </section>
     </div>
   );

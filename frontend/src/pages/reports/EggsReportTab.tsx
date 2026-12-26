@@ -1,3 +1,6 @@
+import { Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { PaginationBar } from '../../components/common/PaginationBar';
 import type { EggProductionRecord, EggSaleRecord, EggSalesSummary } from '../../types';
 import { formatNumber, formatPercent } from '../../utils/flockMath';
 import type { EggTotals } from './BatchSummaryStrip';
@@ -9,6 +12,10 @@ interface EggsReportTabProps {
   eggTotals: EggTotals;
   eggSales: EggSaleRecord[];
   eggSalesSummary: EggSalesSummary | null;
+  onEditEgg: (record: EggProductionRecord) => void;
+  onDeleteEgg: (record: EggProductionRecord) => void;
+  onEditSale: (record: EggSaleRecord) => void;
+  onDeleteSale: (record: EggSaleRecord) => void;
 }
 
 export function EggsReportTab({
@@ -17,7 +24,39 @@ export function EggsReportTab({
   eggTotals,
   eggSales,
   eggSalesSummary,
+  onEditEgg,
+  onDeleteEgg,
+  onEditSale,
+  onDeleteSale,
 }: EggsReportTabProps) {
+  const [eggPage, setEggPage] = useState(1);
+  const [eggPageSize, setEggPageSize] = useState(20);
+  const [salesPage, setSalesPage] = useState(1);
+  const [salesPageSize, setSalesPageSize] = useState(20);
+
+  useEffect(() => {
+    setEggPage(1);
+  }, [eggRecords.length, eggPageSize]);
+
+  useEffect(() => {
+    setSalesPage(1);
+  }, [eggSales.length, salesPageSize]);
+
+  const pagedEggs = useMemo(() => {
+    const start = (eggPage - 1) * eggPageSize;
+    return eggRecords.slice(start, start + eggPageSize);
+  }, [eggRecords, eggPage, eggPageSize]);
+
+  const pagedSales = useMemo(() => {
+    const start = (salesPage - 1) * salesPageSize;
+    return eggSales.slice(start, start + salesPageSize);
+  }, [eggSales, salesPage, salesPageSize]);
+
+  // Period-scoped KPIs strictly obey both the active batch filter AND the selected date range
+  const periodHeProduced = eggSalesSummary?.periodHeProduced ?? eggTotals.hatching;
+  const periodHeDispatched =
+    eggSalesSummary?.periodHeDispatched ?? eggSales.reduce((acc, s) => acc + s.quantity, 0);
+
   return (
     <div className="space-y-6">
       {/* Top Eggs KPI Strip (shown when All Batches is selected so HE always stands out) */}
@@ -48,7 +87,7 @@ export function EggsReportTab({
               <div>
                 <dt className="text-[11px] text-muted">Dispatched</dt>
                 <dd className="font-mono font-semibold text-foreground">
-                  {formatNumber(eggSalesSummary?.totalHeDispatched ?? 0)}
+                  {formatNumber(periodHeDispatched)}
                 </dd>
               </div>
             </dl>
@@ -69,7 +108,7 @@ export function EggsReportTab({
               <div>
                 <dt className="text-[11px] text-muted">HE Produced</dt>
                 <dd className="font-mono font-semibold text-foreground">
-                  {formatNumber(eggSalesSummary?.totalHeProduced ?? 0)}
+                  {formatNumber(periodHeProduced)}
                 </dd>
               </div>
             </dl>
@@ -169,17 +208,18 @@ export function EggsReportTab({
                 <th className="border-l border-border/70 px-3 py-2.5 text-right">Total</th>
                 <th className="px-3 py-2.5 text-right">HE %</th>
                 <th className="px-3 py-2.5 text-right">HD %</th>
+                <th className="px-3 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border font-mono">
-              {eggRecords.length === 0 ? (
+              {pagedEggs.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-8 text-center font-sans text-muted">
+                  <td colSpan={11} className="px-4 py-8 text-center font-sans text-muted">
                     No egg production records in the selected range.
                   </td>
                 </tr>
               ) : (
-                eggRecords.map((r) => (
+                pagedEggs.map((r) => (
                   <tr key={r.id} className="hover:bg-background/50">
                     <td className="px-3.5 py-2.5">{r.collectionDate}</td>
                     <td className="px-3.5 py-2.5 font-sans font-medium text-foreground">
@@ -207,6 +247,26 @@ export function EggsReportTab({
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       {formatPercent(r.totalEggs, r.openingLiveFemales)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right font-sans">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditEgg(r)}
+                          className="inline-flex min-h-[30px] items-center gap-1 rounded border border-border bg-background px-2 text-[11px] font-semibold text-foreground hover:border-primary/40 hover:text-primary"
+                        >
+                          <Pencil className="h-3 w-3" aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteEgg(r)}
+                          aria-label={`Delete egg log ${r.collectionDate}`}
+                          className="inline-flex min-h-[30px] items-center rounded border border-status-alert/30 bg-background px-2 text-[11px] font-semibold text-status-alert hover:bg-status-alert/5"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -238,11 +298,20 @@ export function EggsReportTab({
                     {formatPercent(eggTotals.hatching, eggTotals.total)}
                   </td>
                   <td className="px-3 py-2.5 text-right">—</td>
+                  <td className="px-3 py-2.5" />
                 </tr>
               </tfoot>
             )}
           </table>
         </div>
+
+        <PaginationBar
+          totalItems={eggRecords.length}
+          currentPage={eggPage}
+          pageSize={eggPageSize}
+          onPageChange={setEggPage}
+          onPageSizeChange={setEggPageSize}
+        />
       </section>
 
       {/* HE Dispatches (Egg Sell) Section */}
@@ -254,12 +323,10 @@ export function EggsReportTab({
             </h2>
             <div className="flex flex-wrap gap-2 font-mono text-xs">
               <span className="rounded-md border border-border bg-background px-2.5 py-1 text-foreground">
-                Total HE Produced:{' '}
-                <strong>{formatNumber(eggSalesSummary?.totalHeProduced ?? 0)}</strong>
+                HE Produced (Period): <strong>{formatNumber(periodHeProduced)}</strong>
               </span>
               <span className="rounded-md border border-border bg-background px-2.5 py-1 text-foreground">
-                Total HE Dispatched:{' '}
-                <strong>{formatNumber(eggSalesSummary?.totalHeDispatched ?? 0)}</strong>
+                HE Dispatched (Period): <strong>{formatNumber(periodHeDispatched)}</strong>
               </span>
               <span className="rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1 font-bold text-primary">
                 Remaining HE Stock: {formatNumber(eggSalesSummary?.remainingHeStock ?? 0)}
@@ -278,17 +345,18 @@ export function EggsReportTab({
                 <th className="px-4 py-2.5">Vehicle</th>
                 <th className="px-4 py-2.5">Buyer / Party</th>
                 <th className="px-4 py-2.5">Notes</th>
+                <th className="px-4 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {eggSales.length === 0 ? (
+              {pagedSales.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-muted">
+                  <td colSpan={7} className="px-4 py-6 text-center text-muted">
                     No HE dispatches recorded in the selected range.
                   </td>
                 </tr>
               ) : (
-                eggSales.map((s) => (
+                pagedSales.map((s) => (
                   <tr key={s.id} className="hover:bg-background/50">
                     <td className="px-4 py-2.5 font-mono">{s.saleDate}</td>
                     <td className="px-4 py-2.5 font-medium text-foreground">
@@ -300,12 +368,40 @@ export function EggsReportTab({
                     <td className="px-4 py-2.5 font-mono text-muted">{s.vehicleNumber || '—'}</td>
                     <td className="px-4 py-2.5 text-foreground">{s.buyerParty || '—'}</td>
                     <td className="px-4 py-2.5 text-muted">{s.notes || '—'}</td>
+                    <td className="whitespace-nowrap px-4 py-2 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditSale(s)}
+                          className="inline-flex min-h-[30px] items-center gap-1 rounded border border-border bg-background px-2 text-[11px] font-semibold text-foreground hover:border-primary/40 hover:text-primary"
+                        >
+                          <Pencil className="h-3 w-3" aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSale(s)}
+                          aria-label={`Delete HE dispatch ${s.saleDate}`}
+                          className="inline-flex min-h-[30px] items-center rounded border border-status-alert/30 bg-background px-2 text-[11px] font-semibold text-status-alert hover:bg-status-alert/5"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
         </div>
+
+        <PaginationBar
+          totalItems={eggSales.length}
+          currentPage={salesPage}
+          pageSize={salesPageSize}
+          onPageChange={setSalesPage}
+          onPageSizeChange={setSalesPageSize}
+        />
       </section>
     </div>
   );

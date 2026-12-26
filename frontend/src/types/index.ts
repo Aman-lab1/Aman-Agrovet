@@ -125,6 +125,8 @@ export interface EggSalesSummary {
   totalHeProduced: number;
   totalHeDispatched: number;
   remainingHeStock: number;
+  periodHeProduced?: number;
+  periodHeDispatched?: number;
 }
 
 export type BirdSex = 'female' | 'male';

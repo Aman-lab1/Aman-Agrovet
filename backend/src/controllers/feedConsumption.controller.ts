@@ -50,6 +50,9 @@ export async function listFeedConsumption(
     }
     if (batchId && Number.isInteger(batchId) && batchId > 0) {
       conditions.push(eq(feedConsumptionRecords.batchId, batchId));
+    } else {
+      // All Batches view strictly scopes to active batches only
+      conditions.push(eq(flockBatches.status, 'active'));
     }
     if (birdSex) {
       conditions.push(eq(feedConsumptionRecords.birdSex, birdSex));
@@ -461,6 +464,80 @@ export async function updateFeedConsumption(
     });
 
     res.status(200).json({ record: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteFeedConsumption(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const actor = req.user!;
+    const id = Number(req.params.id);
+    const version = Number(req.body?.version);
+    const reason = sanitizeOptionalText(req.body?.reason, 'reason', 500) ?? '';
+
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new HttpError(400, 'Invalid feed record ID.');
+    }
+    if (!Number.isInteger(version) || version < 1) {
+      throw new HttpError(400, 'Valid record version is required.');
+    }
+    if (!reason) {
+      throw new HttpError(400, 'Reason is required when deleting a feed consumption record.');
+    }
+
+    await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(feedConsumptionRecords)
+        .where(eq(feedConsumptionRecords.id, id))
+        .limit(1);
+
+      if (!existing) {
+        throw new HttpError(404, 'Feed consumption record not found.');
+      }
+
+      const [batch] = await tx
+        .select({ batchCode: flockBatches.batchCode, houseName: houses.houseName })
+        .from(flockBatches)
+        .innerJoin(houses, eq(flockBatches.houseId, houses.id))
+        .where(eq(flockBatches.id, existing.batchId))
+        .limit(1);
+
+      const [deleted] = await tx
+        .delete(feedConsumptionRecords)
+        .where(
+          and(eq(feedConsumptionRecords.id, id), eq(feedConsumptionRecords.version, version)),
+        )
+        .returning();
+
+      if (!deleted) {
+        throw new HttpError(409, 'Feed record was modified concurrently. Please refresh.');
+      }
+
+      await writeAuditLog(tx, {
+        actor,
+        action: 'DELETE',
+        entityType: 'feed_consumption',
+        entityId: existing.id,
+        summaryText: `${actor.fullName} deleted Feed Log (${existing.feedDate}) for ${batch?.houseName ?? 'House'} · ${batch?.batchCode ?? 'Batch'}: ${existing.quantityKg} kg (${existing.birdSex})`,
+        previousValues: {
+          feedDate: existing.feedDate,
+          birdSex: existing.birdSex,
+          feedType: existing.feedType,
+          quantityKg: existing.quantityKg,
+          notes: existing.notes,
+        },
+        updatedValues: null,
+        reason,
+      });
+    });
+
+    res.status(200).json({ deletedId: id });
   } catch (err) {
     next(err);
   }

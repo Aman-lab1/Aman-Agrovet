@@ -6,7 +6,12 @@ import type {
   FlockBatch,
   MortalityRecord,
 } from '../types';
-import { formatNumber, formatPercent, getTodayIsoDate } from './flockMath';
+import {
+  computeBatchPerformanceKpis,
+  formatNumber,
+  formatPercent,
+  getTodayIsoDate,
+} from './flockMath';
 
 export type ReportTab = 'eggs' | 'feed' | 'mortality';
 
@@ -29,6 +34,7 @@ export interface ReportExportContext {
   houseLabel: string;
   batchLabel: string;
   batchSlug?: string;
+  initialHousedFemales?: number;
   eggRecords: EggProductionRecord[];
   eggSales: EggSaleRecord[];
   eggSalesSummary: EggSalesSummary | null;
@@ -204,6 +210,20 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
     0,
   );
 
+  const femaleFeedKg = ctx.feedConsumption
+    .filter((c) => c.birdSex === 'female')
+    .reduce((a, c) => a + Number(c.quantityKg), 0);
+  const maleFeedKg = ctx.feedConsumption
+    .filter((c) => c.birdSex === 'male')
+    .reduce((a, c) => a + Number(c.quantityKg), 0);
+  const performanceKpis = computeBatchPerformanceKpis({
+    femaleFeedKg,
+    maleFeedKg,
+    totalEggs: eggTotals.total,
+    totalHe: eggTotals.hatching,
+    initialHousedFemales: ctx.initialHousedFemales ?? 0,
+  });
+
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: Summary
@@ -220,8 +240,8 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
     ['Commercial + Jumbo Eggs', eggTotals.commercial + eggTotals.jumbo],
     ['Reject (Crack + Kacha) Eggs', eggTotals.crack + eggTotals.kacha],
     ['HE % (Period)', formatPercent(eggTotals.hatching, eggTotals.total)],
-    ['Total HE Produced (All-Time)', ctx.eggSalesSummary?.totalHeProduced ?? 0],
-    ['Total HE Dispatched (All-Time)', ctx.eggSalesSummary?.totalHeDispatched ?? 0],
+    ['HE Produced (Period)', ctx.eggSalesSummary?.periodHeProduced ?? eggTotals.hatching],
+    ['HE Dispatched (Period)', ctx.eggSalesSummary?.periodHeDispatched ?? 0],
     ['Remaining HE Stock', ctx.eggSalesSummary?.remainingHeStock ?? 0],
     ['Feed Received in Period (kg)', Number(totalFeedReceived.toFixed(2))],
     ['Feed Given in Period (kg)', Number(totalFeedGiven.toFixed(2))],
@@ -230,6 +250,9 @@ export async function exportReportExcel(ctx: ReportExportContext): Promise<void>
       hasAnyRemaining ? Number(totalFeedRemaining.toFixed(2)) : 'No inward logged',
     ],
     ['Total Mortality & Culls (Period)', totalDepletion],
+    [],
+    ['Batch Performance Summary', 'Value'],
+    ...performanceKpis.map((k) => [k.label, k.value]),
   ]);
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
   wsSummary['!cols'] = [{ wch: 32 }, { wch: 28 }];
@@ -525,6 +548,37 @@ export async function exportReportPdf(
       headStyles: { fillColor: forestGreen, textColor: 255, fontSize: 8.5 },
       bodyStyles: { fontSize: 8, textColor: slateText },
       alternateRowStyles: { fillColor: [248, 250, 252] },
+      margin: { left: 36, right: 36, bottom: 40 },
+    });
+    const afterSalesY =
+      (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ??
+      afterEggsY + 60;
+    const pdfFemaleFeed = ctx.feedConsumption
+      .filter((c) => c.birdSex === 'female')
+      .reduce((a, c) => a + Number(c.quantityKg), 0);
+    const pdfMaleFeed = ctx.feedConsumption
+      .filter((c) => c.birdSex === 'male')
+      .reduce((a, c) => a + Number(c.quantityKg), 0);
+    const pdfPerfKpis = computeBatchPerformanceKpis({
+      femaleFeedKg: pdfFemaleFeed,
+      maleFeedKg: pdfMaleFeed,
+      totalEggs: totals.total,
+      totalHe: totals.he,
+      initialHousedFemales: ctx.initialHousedFemales ?? 0,
+    });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(...forestGreen);
+    doc.text('Batch Performance Summary', 36, afterSalesY + 22);
+
+    autoTable(doc, {
+      startY: afterSalesY + 30,
+      head: [['Performance KPI', 'Value']],
+      body: pdfPerfKpis.map((k) => [k.label, k.value]),
+      headStyles: { fillColor: forestGreen, textColor: 255, fontSize: 8.5 },
+      bodyStyles: { fontSize: 8, textColor: slateText },
+      alternateRowStyles: { fillColor: [240, 253, 244] },
       margin: { left: 36, right: 36, bottom: 40 },
     });
   } else if (activeTab === 'feed') {

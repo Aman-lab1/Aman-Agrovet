@@ -1,5 +1,6 @@
 import { Bell, Egg, PackagePlus, RefreshCw, Truck } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PaginationBar } from '../../components/common/PaginationBar';
 import { ListSkeleton, RefreshingBar } from '../../components/common/Skeletons';
 import { fetchHouses, fetchNotifications } from '../../services/apiClient';
 import type { House, NotificationFeedItem, NotificationType } from '../../types';
@@ -34,6 +35,8 @@ export function NotificationsPage() {
   const [houses, setHouses] = useState<House[]>([]);
   const [activeChip, setActiveChip] = useState<FilterChip>('all');
   const [houseFilter, setHouseFilter] = useState<string>('all');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,7 +45,7 @@ export function NotificationsPage() {
     setError(null);
     try {
       const [feed, housesList] = await Promise.all([
-        fetchNotifications({ limit: 50 }),
+        fetchNotifications({ limit: 100 }),
         fetchHouses(),
       ]);
       setItems(feed);
@@ -65,6 +68,15 @@ export function NotificationsPage() {
       return true;
     });
   }, [items, activeChip, houseFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [activeChip, houseFilter, pageSize, filtered.length]);
+
+  const pagedItems = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, page, pageSize]);
 
   return (
     <div className="mx-auto max-w-3xl space-y-5 pb-6">
@@ -149,51 +161,63 @@ export function NotificationsPage() {
           </p>
         </div>
       ) : (
-        <div className="space-y-2.5">
-          {filtered.map((item) => {
-            const Icon =
-              item.type === 'daily_production'
-                ? Egg
-                : item.type === 'feed_received'
-                  ? PackagePlus
-                  : Truck;
-            const badgeLabel =
-              item.type === 'daily_production'
-                ? 'Production'
-                : item.type === 'feed_received'
-                  ? 'Feed Received'
-                  : 'Egg Sell';
+        <div className="space-y-3">
+          <div className="space-y-2.5">
+            {pagedItems.map((item) => {
+              const Icon =
+                item.type === 'daily_production'
+                  ? Egg
+                  : item.type === 'feed_received'
+                    ? PackagePlus
+                    : Truck;
+              const badgeLabel =
+                item.type === 'daily_production'
+                  ? 'Production'
+                  : item.type === 'feed_received'
+                    ? 'Feed Received'
+                    : 'Egg Sell';
 
-            return (
-              <article
-                key={item.id}
-                className="flex items-start gap-3.5 rounded-xl border border-border bg-surface p-4 shadow-sm"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-display text-sm font-bold text-foreground">
-                        {item.title}
-                      </h2>
-                      <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
-                        {badgeLabel}
+              return (
+                <article
+                  key={item.id}
+                  className="flex items-start gap-3.5 rounded-xl border border-border bg-surface p-4 shadow-sm"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="font-display text-sm font-bold text-foreground">
+                          {item.title}
+                        </h2>
+                        <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                          {badgeLabel}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[11px] text-muted">
+                        {formatRelativeTime(item.createdAt)}
                       </span>
                     </div>
-                    <span className="font-mono text-[11px] text-muted">
-                      {formatRelativeTime(item.createdAt)}
-                    </span>
+                    <p className="mt-1 text-xs leading-relaxed text-foreground">{item.summary}</p>
+                    <p className="mt-1.5 font-mono text-[11px] text-muted">
+                      Date: {item.eventDate} · By {item.actorName}
+                    </p>
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-foreground">{item.summary}</p>
-                  <p className="mt-1.5 font-mono text-[11px] text-muted">
-                    Date: {item.eventDate} · By {item.actorName}
-                  </p>
-                </div>
-              </article>
-            );
-          })}
+                </article>
+              );
+            })}
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
+            <PaginationBar
+              totalItems={filtered.length}
+              currentPage={page}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+            />
+          </div>
         </div>
       )}
     </div>

@@ -95,6 +95,10 @@ export async function listEggProduction(
     }
     if (batchId && Number.isInteger(batchId) && batchId > 0) {
       conditions.push(eq(eggProductionRecords.batchId, batchId));
+    } else {
+      // All Batches view strictly scopes to active batches only; closed batches
+      // are only shown when explicitly requested by batchId.
+      conditions.push(eq(flockBatches.status, 'active'));
     }
     if (startDate) {
       conditions.push(gte(eggProductionRecords.collectionDate, startDate));

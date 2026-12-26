@@ -21,6 +21,8 @@ export interface HeStockSummary {
   totalHeProduced: number;
   totalHeDispatched: number;
   remainingHeStock: number;
+  periodHeProduced: number;
+  periodHeDispatched: number;
 }
 
 export interface FeedStockSummaryItem {
@@ -49,7 +51,8 @@ export interface FeedStockSummaryItem {
 export async function getHeStockSummary(params: {
   houseId?: number | null;
   batchId?: number | null;
-  includeClosed?: boolean;
+  startDate?: string | null;
+  endDate?: string | null;
 } = {}): Promise<HeStockSummary> {
   const validHouseId =
     params.houseId && Number.isInteger(params.houseId) && params.houseId > 0
@@ -59,7 +62,8 @@ export async function getHeStockSummary(params: {
     params.batchId && Number.isInteger(params.batchId) && params.batchId > 0
       ? params.batchId
       : null;
-  const includeClosed = Boolean(params.includeClosed);
+  const startDate = params.startDate ?? null;
+  const endDate = params.endDate ?? null;
 
   if (validBatchId) {
     const prodConditions = [
@@ -75,66 +79,72 @@ export async function getHeStockSummary(params: {
       salesConditions.push(eq(eggSales.houseId, validHouseId));
     }
 
-    const [[prodTotals], [salesTotals]] = await Promise.all([
-      db
-        .select({
-          totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
-        })
-        .from(eggProductionRecords)
-        .where(and(...prodConditions)),
-      db
-        .select({
-          totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
-        })
-        .from(eggSales)
-        .where(and(...salesConditions)),
-    ]);
+    const periodProdConditions = [...prodConditions];
+    const periodSalesConditions = [...salesConditions];
+    if (startDate) {
+      periodProdConditions.push(gte(eggProductionRecords.collectionDate, startDate));
+      periodSalesConditions.push(gte(eggSales.saleDate, startDate));
+    }
+    if (endDate) {
+      periodProdConditions.push(lte(eggProductionRecords.collectionDate, endDate));
+      periodSalesConditions.push(lte(eggSales.saleDate, endDate));
+    }
+
+    const [[prodTotals], [salesTotals], [periodProdTotals], [periodSalesTotals]] =
+      await Promise.all([
+        db
+          .select({
+            totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
+          })
+          .from(eggProductionRecords)
+          .where(and(...prodConditions)),
+        db
+          .select({
+            totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
+          })
+          .from(eggSales)
+          .where(and(...salesConditions)),
+        startDate || endDate
+          ? db
+              .select({
+                periodHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
+              })
+              .from(eggProductionRecords)
+              .where(and(...periodProdConditions))
+          : Promise.resolve([null]),
+        startDate || endDate
+          ? db
+              .select({
+                periodHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
+              })
+              .from(eggSales)
+              .where(and(...periodSalesConditions))
+          : Promise.resolve([null]),
+      ]);
 
     const totalHeProduced = Number(prodTotals?.totalHeProduced ?? 0);
     const totalHeDispatched = Number(salesTotals?.totalHeDispatched ?? 0);
+    const periodHeProduced =
+      startDate || endDate
+        ? Number(periodProdTotals?.periodHeProduced ?? 0)
+        : totalHeProduced;
+    const periodHeDispatched =
+      startDate || endDate
+        ? Number(periodSalesTotals?.periodHeDispatched ?? 0)
+        : totalHeDispatched;
+
     return {
       totalHeProduced,
       totalHeDispatched,
       remainingHeStock: totalHeProduced - totalHeDispatched,
+      periodHeProduced,
+      periodHeDispatched,
     };
   }
 
-  // Reports "All Batches" cumulative view: include both active and closed batches
-  if (includeClosed) {
-    const prodConditions = [eq(eggProductionRecords.isDeleted, false)];
-    if (validHouseId) {
-      prodConditions.push(eq(eggProductionRecords.houseId, validHouseId));
-    }
-
-    const salesConditions = [];
-    if (validHouseId) {
-      salesConditions.push(eq(eggSales.houseId, validHouseId));
-    }
-
-    const [[prodTotals], [salesTotals]] = await Promise.all([
-      db
-        .select({
-          totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
-        })
-        .from(eggProductionRecords)
-        .where(and(...prodConditions)),
-      db
-        .select({
-          totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
-        })
-        .from(eggSales)
-        .where(salesConditions.length > 0 ? and(...salesConditions) : undefined),
-    ]);
-
-    const totalHeProduced = Number(prodTotals?.totalHeProduced ?? 0);
-    const totalHeDispatched = Number(salesTotals?.totalHeDispatched ?? 0);
-    return {
-      totalHeProduced,
-      totalHeDispatched,
-      remainingHeStock: totalHeProduced - totalHeDispatched,
-    };
-  }
-
+  // Live / All Active Batches mode: strictly active batches for produced HE,
+  // and LEFT JOIN for dispatched HE so farm-wide (batchId IS NULL) dispatches
+  // are subtracted while closed-batch dispatches are strictly excluded.
   const prodConditions = [
     eq(eggProductionRecords.isDeleted, false),
     eq(flockBatches.status, 'active'),
@@ -143,38 +153,77 @@ export async function getHeStockSummary(params: {
     prodConditions.push(eq(eggProductionRecords.houseId, validHouseId));
   }
 
-  // LEFT JOIN so farm-wide dispatches (batchId IS NULL) are always subtracted from live stock,
-  // while dispatches explicitly linked to closed batches are excluded.
   const salesConditions = [
-    or(isNull(eggSales.batchId), ne(flockBatches.status, 'closed'))!,
+    or(isNull(eggSales.batchId), eq(flockBatches.status, 'active'))!,
   ];
   if (validHouseId) {
     salesConditions.push(eq(eggSales.houseId, validHouseId));
   }
 
-  const [[prodTotals], [salesTotals]] = await Promise.all([
-    db
-      .select({
-        totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
-      })
-      .from(eggProductionRecords)
-      .innerJoin(flockBatches, eq(eggProductionRecords.batchId, flockBatches.id))
-      .where(and(...prodConditions)),
-    db
-      .select({
-        totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
-      })
-      .from(eggSales)
-      .leftJoin(flockBatches, eq(eggSales.batchId, flockBatches.id))
-      .where(and(...salesConditions)),
-  ]);
+  const periodProdConditions = [...prodConditions];
+  const periodSalesConditions = [...salesConditions];
+  if (startDate) {
+    periodProdConditions.push(gte(eggProductionRecords.collectionDate, startDate));
+    periodSalesConditions.push(gte(eggSales.saleDate, startDate));
+  }
+  if (endDate) {
+    periodProdConditions.push(lte(eggProductionRecords.collectionDate, endDate));
+    periodSalesConditions.push(lte(eggSales.saleDate, endDate));
+  }
+
+  const [[prodTotals], [salesTotals], [periodProdTotals], [periodSalesTotals]] =
+    await Promise.all([
+      db
+        .select({
+          totalHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
+        })
+        .from(eggProductionRecords)
+        .innerJoin(flockBatches, eq(eggProductionRecords.batchId, flockBatches.id))
+        .where(and(...prodConditions)),
+      db
+        .select({
+          totalHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
+        })
+        .from(eggSales)
+        .leftJoin(flockBatches, eq(eggSales.batchId, flockBatches.id))
+        .where(and(...salesConditions)),
+      startDate || endDate
+        ? db
+            .select({
+              periodHeProduced: sql<number>`COALESCE(SUM(${eggProductionRecords.hatchingEggs}), 0)::int`,
+            })
+            .from(eggProductionRecords)
+            .innerJoin(flockBatches, eq(eggProductionRecords.batchId, flockBatches.id))
+            .where(and(...periodProdConditions))
+        : Promise.resolve([null]),
+      startDate || endDate
+        ? db
+            .select({
+              periodHeDispatched: sql<number>`COALESCE(SUM(${eggSales.quantity}), 0)::int`,
+            })
+            .from(eggSales)
+            .leftJoin(flockBatches, eq(eggSales.batchId, flockBatches.id))
+            .where(and(...periodSalesConditions))
+        : Promise.resolve([null]),
+    ]);
 
   const totalHeProduced = Number(prodTotals?.totalHeProduced ?? 0);
   const totalHeDispatched = Number(salesTotals?.totalHeDispatched ?? 0);
+  const periodHeProduced =
+    startDate || endDate
+      ? Number(periodProdTotals?.periodHeProduced ?? 0)
+      : totalHeProduced;
+  const periodHeDispatched =
+    startDate || endDate
+      ? Number(periodSalesTotals?.periodHeDispatched ?? 0)
+      : totalHeDispatched;
+
   return {
     totalHeProduced,
     totalHeDispatched,
     remainingHeStock: totalHeProduced - totalHeDispatched,
+    periodHeProduced,
+    periodHeDispatched,
   };
 }
 

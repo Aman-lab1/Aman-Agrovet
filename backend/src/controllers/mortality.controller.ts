@@ -52,6 +52,9 @@ export async function listMortality(
     }
     if (batchId && Number.isInteger(batchId) && batchId > 0) {
       conditions.push(eq(mortalityRecords.batchId, batchId));
+    } else {
+      // All Batches view strictly scopes to active batches only
+      conditions.push(eq(flockBatches.status, 'active'));
     }
     if (startDate) {
       conditions.push(gte(mortalityRecords.mortalityDate, startDate));
@@ -361,6 +364,80 @@ export async function updateMortality(
     });
 
     res.status(200).json({ record: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteMortality(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const actor = req.user!;
+    const id = Number(req.params.id);
+    const version = Number(req.body?.version);
+    const reason = sanitizeOptionalText(req.body?.reason, 'reason', 500) ?? '';
+
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new HttpError(400, 'Invalid mortality record ID.');
+    }
+    if (!Number.isInteger(version) || version < 1) {
+      throw new HttpError(400, 'Valid record version is required.');
+    }
+    if (!reason) {
+      throw new HttpError(400, 'Reason is required when deleting a mortality record.');
+    }
+
+    await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(mortalityRecords)
+        .where(eq(mortalityRecords.id, id))
+        .limit(1);
+
+      if (!existing) {
+        throw new HttpError(404, 'Mortality record not found.');
+      }
+
+      const [batch] = await tx
+        .select({ batchCode: flockBatches.batchCode, houseName: houses.houseName })
+        .from(flockBatches)
+        .innerJoin(houses, eq(flockBatches.houseId, houses.id))
+        .where(eq(flockBatches.id, existing.batchId))
+        .limit(1);
+
+      const [deleted] = await tx
+        .delete(mortalityRecords)
+        .where(and(eq(mortalityRecords.id, id), eq(mortalityRecords.version, version)))
+        .returning();
+
+      if (!deleted) {
+        throw new HttpError(409, 'Mortality record was modified concurrently. Please refresh.');
+      }
+
+      await writeAuditLog(tx, {
+        actor,
+        action: 'DELETE',
+        entityType: 'mortality',
+        entityId: existing.id,
+        summaryText: `${actor.fullName} deleted Mortality & Culls Log (${existing.mortalityDate}) for ${batch?.houseName ?? 'House'} · ${batch?.batchCode ?? 'Batch'}: F Mort ${existing.femalesCount}, F Cull ${existing.femaleCulls}, M Mort ${existing.malesCount}, M Cull ${existing.maleCulls}`,
+        previousValues: {
+          mortalityDate: existing.mortalityDate,
+          femaleMortality: existing.femalesCount,
+          femaleCulls: existing.femaleCulls,
+          maleMortality: existing.malesCount,
+          maleCulls: existing.maleCulls,
+          reasonCategory: existing.reasonCategory,
+          notes: existing.notes,
+        },
+        updatedValues: null,
+        reason,
+      });
+    });
+
+    res.status(200).json({ deletedId: id });
   } catch (err) {
     next(err);
   }
