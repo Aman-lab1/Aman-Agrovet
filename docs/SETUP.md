@@ -1,71 +1,75 @@
-# Local Setup Guide
+# AMAN Agrovet — Setup & Deployment Guide
 
-> **Current Scope:** Phase 1 scaffolding (frontend + backend health check). PostgreSQL and Firebase credentials are not required to run Phase 1.
+## 1. Prerequisites
+- **Node.js** `>= 20` and **npm** `>= 10` (npm workspaces)
+- Access to a **Neon PostgreSQL** connection string (`DATABASE_URL`)
 
-## Prerequisites
-
-- **Node.js:** v20+ (verified on v22.22.0)
-- **npm:** v10+ (verified on v10.9.4)
-- **Git**
-
-## 1. Install Dependencies
-
-From the repository root:
+## 2. Local Installation
 
 ```bash
 npm install
 ```
 
-This installs dependencies for both `frontend/` and `backend/` via npm workspaces.
+## 3. Environment Variables
 
-## 2. Environment Configuration
+Create `.env` at the repository root (or `backend/.env` for backend-only runs) and configure the following variables (never commit `.env` files):
 
-Copy `.env.example` to `.env` at the repository root (optional for Phase 1 defaults, required in Phase 2+):
+| Variable | Where | Description |
+| :--- | :--- | :--- |
+| **`DATABASE_URL`** | Backend / Render | Neon PostgreSQL connection string (`postgresql://...?sslmode=require`) |
+| **`JWT_SECRET`** | Backend / Render | Cryptographically strong secret (`>= 32` characters required in production) |
+| **`JWT_EXPIRES_IN`** | Backend / Render | Token lifetime (default: `7d`) |
+| **`CORS_ORIGIN`** | Backend / Render | Comma-separated allowed frontend origins, e.g. `https://aman-agrovet.vercel.app,http://localhost:5173` (no trailing slash; `*` is rejected in production) |
+| **`NODE_ENV`** | Backend / Render | `development` locally, `production` on Render |
+| **`VITE_API_BASE_URL`** | Frontend / Vercel | Full API base URL **including `/api`**, e.g. `https://aman-agrovet.onrender.com/api` (defaults to `/api` locally via Vite proxy) |
+
+## 4. Database Migrations
+
+Apply forward Drizzle migrations to PostgreSQL:
 
 ```bash
-cp .env.example .env
+npm --workspace=backend run db:migrate
 ```
 
-> Never commit `.env` or any real credentials to Git.
+*(Never run destructive resets against production Neon.)*
 
-## 3. Run Development Servers
+## 5. Local Development
 
-Start the backend API (`http://localhost:4000`):
+Start the backend API and frontend dev server in separate terminals:
 
 ```bash
 npm run dev:backend
-```
-
-In a separate terminal, start the frontend Vite dev server (`http://localhost:5173`):
-
-```bash
 npm run dev:frontend
 ```
 
-Vite proxies `/api/*` requests to `http://localhost:4000`.
-
-## 4. Verify Health Check
-
-With the backend running, request:
+Verify the API is healthy:
 
 ```bash
 curl http://localhost:4000/api/health
 ```
 
-Expected response (`200 OK`):
+Expected response: `{"status":"ok","service":"aman-agrovet-v3-api",...}`.
 
-```json
-{
-  "status": "ok",
-  "service": "aman-agrovet-v3-api",
-  "environment": "development",
-  "timestamp": "..."
-}
-```
-
-## 5. Typecheck & Build
+## 6. Typecheck & Production Build
 
 ```bash
-npm run typecheck
-npm run build
+npm --workspace=backend run typecheck && npm --workspace=backend run build
+npm --workspace=frontend run typecheck && npm --workspace=frontend run build
 ```
+
+## 7. Production Deployment (Render + Vercel)
+
+Both production services auto-deploy automatically on every push to `main`:
+
+```bash
+git push origin main
+```
+
+- **Backend (Render — `https://aman-agrovet.onrender.com`):**
+  - Build command: `npm install && npm --workspace=backend run build`
+  - Start command: `npm --workspace=backend run start`
+  - Health check path: `/api/health`
+- **Frontend (Vercel — `https://aman-agrovet.vercel.app`):**
+  - Root directory: `frontend` (or workspace build `npm --workspace=frontend run build`)
+  - SPA rewrites configured in `frontend/vercel.json` (`/(.*) -> /index.html`)
+  - Analytics enabled via `@vercel/analytics`

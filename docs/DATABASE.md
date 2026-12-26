@@ -1,21 +1,47 @@
-# Database Design
+# AMAN Agrovet — Database Schema & Live State
 
-> **Status:** Schema and migrations (`0000_thin_maverick.sql`, `0001_bizarre_magus.sql`) are defined in `backend/src/db/schema/` for **Neon PostgreSQL** via **Drizzle ORM**.
+## 1. Engine & ORM
+- **Database:** Neon PostgreSQL
+- **ORM & Migrations:** Drizzle ORM (`backend/src/db/schema/`, migrations in `backend/src/db/migrations/`)
+- **Design Principle (Zero Double-Counting):** Live bird counts, remaining feed stock, and remaining HE stock are **never** stored as mutable counter columns. Every balance is derived directly from PostgreSQL sums inside ACID transactions.
+- **Concurrency & Auditability:** Operational tables include an integer `version` column for optimistic locking (`409 Conflict` on concurrent edits), and every mutation writes to the append-only `audit_logs` table inside the same transaction.
 
-## Entities & Constraints
+## 2. Active Core Tables
 
-| Table | Key Columns & Types | Constraints & Notes | Status |
-| --- | --- | --- | --- |
-| `users` | `id`, `username` (unique, lowercase), `full_name`, `passcode_hash`, `role` (`owner` \| `manager`), `is_active`, timestamps | Built-in Username + Passcode auth; `scrypt` salted hash. | **Live** |
-| `houses` | `id`, `house_code` (unique), `house_name`, `primary_supervisor_name`, `is_active`, `notes`, `version`, timestamps | Unified top-level house entity; supports soft-deactivation & reactivation. | **Live** |
-| `flock_batches` | `id`, `house_id` (FK → `houses`), `batch_code`, `placement_date` (`DATE`), `starting_age_weeks` (`INTEGER` required), `initial_females` (`INTEGER`), `initial_males` (`INTEGER`), `status` (`active` \| `depleted` \| `closed`), `closed_date`, `notes`, `version`, timestamps | `UNIQUE (house_id, batch_code)`; optimistic lock `version`. | **Live** |
-| `employees` | `id`, `employee_code` (unique), `full_name`, `phone`, `designation`, `assigned_house_id` (FK → `houses`, nullable), `user_id` (FK → `users`, nullable), `joining_date`, `monthly_salary` (`NUMERIC(12, 2)`), `status` (`active` \| `inactive`), `deactivated_at`, `version`, timestamps | `monthly_salary` never exposed to `manager` role; soft-deactivated only. | **Live** |
-| `attendance_records` | `id`, `employee_id` (FK → `employees`), `house_id` (FK → `houses`, nullable), `record_date` (`DATE`), `status` (`present` \| `half_day` \| `absent` \| `leave`), `notes`, `created_by`, `updated_by` (FK → `users`), `version`, timestamps | Enforces `UNIQUE (employee_id, record_date)`. | **Live** |
-| `egg_production_records` | `id`, `house_id`, `batch_id` (FK → `flock_batches`), `collection_date` (`DATE`), `hatching_eggs`, `commercial_eggs`, `reject_eggs`, `notes`, `is_deleted`, `created_by`, `updated_by`, `version`, timestamps | Soft-voided via `is_deleted = true` with audit snapshot. | **Live** |
-| `feed_consumption_records` | `id`, `house_id`, `batch_id`, `feed_date` (`DATE`), `bird_sex` (`female` \| `male`, default `female`), `feed_type`, `quantity` (`NUMERIC(10, 2)`), `unit` (`bags` \| `kg`), `notes`, `created_by`, `updated_by`, `version`, timestamps | Units `bags` and `kg` are strictly isolated and never auto-converted. | **Live** |
-| `feed_stock_entries` | `id`, `entry_date` (`DATE`), `house_id` (FK → `houses`), `bird_sex` (`female` \| `male`), `feed_type`, `quantity` (`NUMERIC(10, 2)`), `unit` (`bags` \| `kg`), `notes`, `created_by`, `updated_by`, `version`, timestamps | Tracks inward feed stock per House and Bird Sex; remaining stock = inward − consumption. | **Live** |
-| `mortality_records` | `id`, `house_id`, `batch_id`, `mortality_date` (`DATE`), `females_count`, `males_count`, `reason_category`, `notes`, `created_by`, `updated_by`, `version`, timestamps | Cumulative Female/Male mortality cannot exceed `initial_females` / `initial_males`. | **Live** |
-| `audit_logs` *(Owner-Only)* | `id`, `actor_user_id` (FK → `users`), `actor_username`, `actor_name`, `action` (`CREATE` \| `UPDATE` \| `DELETE` \| `VOID` \| `REVERSE` \| `DEACTIVATE`), `entity_type`, `entity_id`, `summary_text`, `previous_values` (`JSONB`), `updated_values` (`JSONB`), `reason`, `created_at` | Append-only; written inside the same ACID transaction as every mutation. | **Live** |
-| `salary_records` *(Owner-Only)* | `id`, `employee_id`, `salary_month` (`YYYY-MM`), `present_days`, `half_days`, `absent_days`, `leave_days`, `base_salary_inr` (`NUMERIC(12, 2)`), `adjustments_inr` (`NUMERIC(12, 2)`), `net_payable_inr` (`NUMERIC(12, 2)`), `status` (`active` \| `voided`), `notes`, `created_by`, `updated_by`, `version`, timestamps | Enforces `UNIQUE (employee_id, salary_month)`. | **Phase 6** |
-| `payments` *(Owner-Only)* | `id`, `payment_date`, `direction`, `target_type`, `expense_id` (legacy nullable), `salary_record_id` (FK nullable), `amount_inr` (`NUMERIC(12, 2)`), `payment_method`, `reference_no`, `notes`, `is_reversed`, `reversed_at`, `reversed_by`, `reversal_reason`, `created_by`, `version`, timestamps | Scoped in Phase 6 to salary settlements with overpayment guard & reversal support. | **Phase 6** |
-| `expenses` *(Excluded)* | `id`, `expense_date`, `house_id`, `category`, `vendor_name`, `description`, `amount_inr`, `status`, timestamps | Present in initial migration `0000` only; **unused** because general farm expenses are handled externally in **Folio**. | **Excluded** |
+| Table | Purpose | Key Columns & Constraints |
+| :--- | :--- | :--- |
+| **`users`** | App authentication & roles | `id`, `username` (unique), `full_name`, `passcode_hash` (`scryptSync`), `role` (`owner` \| `manager`), `default_house_id` (FK → `houses`), `is_active` |
+| **`houses`** | Poultry sheds | `id`, `house_code` (unique, e.g. `H-01`), `house_name`, `primary_supervisor_name`, `is_active`, `notes`, `version` |
+| **`flock_batches`** | Breeder batches per house | `id`, `house_id` (FK → `houses`), `batch_code` (unique per house), `placement_date` (UI label: **Housing Date**), `starting_age_weeks`, `initial_females`, `initial_males`, `status` (`active` \| `depleted` \| `closed`), `closed_date`, `version` |
+| **`egg_production_records`** | Daily 5-category egg logs | `id`, `house_id`, `batch_id`, `collection_date`, `hatching_eggs`, `commercial_eggs`, `jumbo_eggs`, `crack_eggs`, `kacha_eggs`, `reject_eggs`, `is_deleted` (soft-void), `notes`, `version`, `created_by`, `updated_by` |
+| **`egg_sales`** | Hatching Egg (HE) dispatches | `id`, `sale_date`, `house_id` (nullable), `batch_id` (nullable), `quantity` (`CHECK > 0`), `vehicle_number`, `buyer_party`, `notes`, `version`, `created_by` |
+| **`feed_consumption_records`** | Daily feed given (`kg`) by sex | `id`, `house_id`, `batch_id`, `feed_date`, `bird_sex` (`female` \| `male`), `feed_type`, `quantity_kg`, `unit`, `notes`, `version`, `created_by`, `updated_by` |
+| **`feed_stock_entries`** | Inward feed deliveries (`kg`) | `id`, `entry_date`, `house_id`, `bird_sex` (`female` \| `male`), `feed_type`, `quantity_kg`, `unit`, `notes`, `version`, `created_by`, `updated_by` *(batch-optional / house-scoped)* |
+| **`mortality_records`** | Daily sex-wise mortality & culls | `id`, `house_id`, `batch_id`, `mortality_date`, `females_count`, `males_count`, `female_culls`, `male_culls`, `reason_category`, `notes`, `version`, `created_by`, `updated_by` |
+| **`audit_logs`** | Append-only change history | `id`, `actor_user_id`, `actor_username`, `actor_name`, `action` (`CREATE` \| `UPDATE` \| `DELETE` \| `VOID`), `entity_type`, `entity_id`, `summary_text`, `previous_values` (jsonb), `updated_values` (jsonb), `reason`, `created_at` |
+
+## 3. Composite Indexes (`0003_eminent_stranger.sql`)
+
+All hot operational queries are backed by composite B-tree indexes:
+- `egg_production_records`: `(batch_id, collection_date)` and `(house_id, collection_date)`
+- `egg_sales`: `(batch_id, sale_date)` and `(house_id, sale_date)`
+- `feed_consumption_records`: `(batch_id, feed_date, bird_sex)` and `(house_id, feed_date)`
+- `feed_stock_entries`: `(house_id, entry_date)`
+- `mortality_records`: `(batch_id, mortality_date)` and `(house_id, mortality_date)`
+
+## 4. Current Live Neon PostgreSQL State
+
+### `H-01` / `Batch 1` (Closed Historical Batch)
+- **House:** `H-01` · `House 1` · Supervisor: `Vinod`
+- **Batch:** `Batch 1` · `status = 'closed'` · Housing Date: `2025-10-27` (Start Week `25`) · Closed Date: `2026-11-11`
+- **Initial Housed Birds:** `10,275` Females / `980` Males
+- **Production & Reconciliation:** `381` daily records · **`2,221,468` HE produced** · **`2,221,468` HE dispatched** (historical bulk reconciliation row in `egg_sales`) · **`0` remaining HE stock**
+
+### `H-02` / `Batch 2` (Active Batch)
+- **House:** `H-02` · `House 2` · Supervisor: `Anil`
+- **Batch:** `Batch 2` · `status = 'active'` · Housing Date: `2026-08-03` (Week `25`, Day `1`) · Closed Date: `null`
+- **Initial Housed Birds:** `10,500` Females / `1,040` Males
+- **Imported Daily Records:** `140` dates (`2026-08-03` → `2026-12-20`) via `backend/src/scripts/importBatch2.ts`
+- **Live Birds (after 140 days):** **`10,065` Females** / **`987` Males** (`435` Female mortality, `53` Male mortality, `0` culls)
+- **Eggs Produced:** **`996,987` Total Eggs** — **`929,154` HE (`93.20%`)**, `30,085` Commercial, `14,090` Jumbo, `10,288` Crack, `13,370` Kacha
+- **Feed Consumed:** **`237,727.93 kg` Total** (`219,383.38 kg` Female + `18,344.55 kg` Male)

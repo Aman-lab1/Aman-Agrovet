@@ -1,41 +1,46 @@
-# Business Requirements
+# AMAN Agrovet — Product Requirements
 
-> **Status:** Phases 1–5 implemented against Neon PostgreSQL. Phase 6 (Monthly Salaries & Salary Payments) and Phase 7 (Reports & CSV Export) are pending.
+## 1. Scope
+AMAN Agrovet is a focused broiler breeder production tracking application covering:
+1. **Daily Production:** 5-category egg collection, sex-wise mortality & culls, and restricted layer feed consumption (`g/bird` → `kg`).
+2. **Feed Inventory:** Batch-optional inward feed deliveries (`kg`) and house/sex-wise remaining stock balance.
+3. **Hatching Egg (HE) Dispatches:** Outgoing hatchery dispatches, vehicle/buyer tracking, and live cold-room HE stock.
+4. **Owner Analytics & Control:** Tabbed reports, interactive charts, 11-KPI Batch Performance Summary, owner-only CRUD corrections/deletions, CSV/Excel/PDF exports, house/batch/user administration, and immutable audit logs.
 
-## 1. Operational Scope
+## 2. Functional Requirements
 
-AMAN Agrovet V3 centralizes daily farm operations and staff payroll for **Laying-Phase Broiler Breeder (Parent Stock)** houses.
+### Authentication & RBAC
+- Built-in **Username + Passcode** sign-in (`scryptSync` + 16-byte salt + `timingSafeEqual`), issuing pinned `HS256` JWTs (`JWT_EXPIRES_IN=7d`).
+- **Two roles:**
+  - `manager` (House Supervisor): Access to Dashboard (`/`), Add (`/add`), and Notifications (`/notifications`). Defaults to assigned `defaultHouseId` with ability to switch houses if covering another shed.
+  - `owner` (Business Owner): Full access including Reports (`/reports`), Houses & Batches (`/houses`), Settings (`/settings`), Audit Logs (`/audit-logs`), and row-level `Edit`/`Delete` on historical records.
+- Backend strictly enforces `requireOwner` on all administrative mutations, all record `PATCH`/`DELETE`/`VOID` endpoints, and all 5 raw historical report `GET /` endpoints (`egg-production`, `egg-sales`, `feed-consumption`, `feed-stock`, `mortality`).
 
-### Confirmed Architecture & Domain Rules
+### Mobile Data Entry (`/add`)
+- Mobile bottom nav center CTA shows `+` icon with `Add` label underneath.
+- **Block 1 — Daily Production (`DailyProductionBlock.tsx`):**
+  - Atomic single-transaction `POST /api/daily-production` saving mortality/culls, 5-category eggs, and female/male feed together.
+  - `409 Conflict` duplicate-entry guard per `(batchId, entryDate)` with explicit inline confirmation (`Save Anyway (Add Extra Entry)`).
+  - Pre-save outlier sanity modal (`HE > 110%` of live females or feed `> 350 g/bird`).
+  - Feed defaults to **`g/bird`** with auto-calculated `kg` badge and a toggle for **`Enter kg directly`**.
+  - Mobile sticky bottom Save bar (`HE · Feed · Mort`) + bold post-save green confirmation card with **View on Dashboard** CTA.
+- **Block 2 — Feed Truck Received (`FeedReceivedBlock.tsx`):** House + Sex + `kg` inward delivery; **batch-optional** so stock can be pre-staged before a new batch starts.
+- **Block 3 — Hatching Eggs Sent Out (`EggDispatchBlock.tsx`):** Live Remaining HE Stock badge, synced house default, plus optional closed-batch selector for late cold-room clearance.
 
-1. **PostgreSQL Backend:** Neon PostgreSQL with Drizzle ORM for type-safe queries, ACID transactions, and reproducible migrations.
-2. **Authentication & RBAC:** Built-in **Username + Passcode** authentication (`crypto.scryptSync` + random salt + JWT) backed by the PostgreSQL `users` table.
-3. **Two Application Roles:**
-   - **Business Owner (`owner`):** Full access across all houses, batches, employees, salaries, salary payments, reports, user access management, and immutable audit logs.
-   - **Manager / Supervisor (`manager`):** Cross-house operational access (Attendance, Egg Production, Feed Used & Inward Stock, Female/Male Mortality, and read-only Houses & Batches overview). Zero backend or UI access to Employees, Salaries, Finance, Settings & Setup, or Activity & Audit Logs.
-4. **Unified Houses & Breeder Batches:**
-   - Top-level **Houses** entity (`houses` table, e.g., `House 1`, `House 2`) with `primary_supervisor_name` for ownership clarity, while allowing cross-house logging for leave coverage.
-   - **Flock Batches** (`flock_batches`) belong directly to a `house_id`, capturing required **Starting Bird Age (Weeks)** at placement and computing ongoing biological flock age (`Week X + Yd`).
-   - Strict **Female / Male** terminology everywhere (no `Hens` / `Roosters`, no `Breed Strain`, no separate `Farms` layer).
-5. **Strict Feed Unit & Sex Isolation:** Feed consumption and inward stock entries record `bird_sex` (`female` | `male`) and either `bags` or `kg`, always aggregated and reported separately—never automatically converted or combined.
-6. **Attendance:** Daily attendance enforces `present`, `half_day`, `absent`, and `leave` statuses with one record per employee per date. Managers can mark and correct attendance without ever seeing `monthly_salary`.
-7. **Financial Scope & Safety (INR ₹):**
-   - General farm/cashbook expenses are **excluded** from AMAN Agrovet V3 (handled externally in **Folio**).
-   - Phase 6 Finance is scoped strictly to **Owner-only Monthly Employee Salaries & Salary Payments** in INR (`₹`) using `NUMERIC(12, 2)` / exact integer-paise arithmetic, voiding, and payment reversals.
-   - Employees and Houses with historical records are soft-deactivated (and Houses can be reactivated), never silently hard-deleted.
-8. **UI Safety:** All destructive or correction actions use custom in-app confirmation modals (`ConfirmModal` / `PasscodeResetModal`)—zero browser `alert`/`confirm`/`prompt` popups.
+### Reports, Pagination & Exports (`/reports`)
+- `All Batches` default views (`Today`, `Last 7 Days`, `This Month`, `Cumulative`, `Custom Range`) strictly filter to **`status = 'active'` batches**, including `HE Produced` and `Dispatched` sub-labels.
+- Closed batches appear only when explicitly selected via `/houses` (`View Overall Report`) or the Batch dropdown.
+- **Layout Order:**
+  1. Top summary KPI cards
+  2. Graphs / Charts (HE always first in legends; same-day bird deduplication)
+  3. Paginated Data Table (`Show: 15 | 20 | 50`, default `20`, `Prev`/`Next`, `"Showing X–Y of Z"`, resets to Page 1 on `[records, pageSize]`) with Owner-only `Edit` and `Delete` actions
+  4. Bottom-mounted green **11-KPI Batch Performance Summary Card** (visible on both specific batches and `All Batches` active scope)
+- **Exports:** CSV, multi-sheet Excel (`.xlsx`), and branded PDF export **all filtered rows** (not just the current page). PDF export lazily fetches feed data before generating the Eggs PDF; Excel and PDF both include the 11-KPI Batch Performance Summary.
 
-## 2. Nine Application Modules
+### Notifications (`/notifications`)
+- Chronological feed of Daily Production, Feed Received, and HE Dispatches with type/house filters and selectable pagination (`15 / 20 / 50`, default `20`).
 
-1. **Dashboard (`/`):** Live PostgreSQL aggregates (`Today`, `Last 7 Days`, `This Month`, `Cumulative`) with House filter, overall + house-wise breakdowns, and Owner-only Phase 6 salary status card. *(Live — Phase 5)*
-2. **Attendance (`/attendance`):** Date picker, House filter, single-tap daily marking (`Present`, `Half-Day`, `Absent`, `Leave`), correction reason modal, and optimistic concurrency. *(Live — Phase 5)*
-3. **Egg Production (`/egg-production`):** Daily egg collection split into `hatching_eggs`, `commercial_eggs`, and `reject_eggs`, live `Total`, `HEP %`, and `HDEP %`, correction reason edits, and soft-voiding. *(Live — Phase 5)*
-4. **Feed & Mortality (`/feed-mortality`):**
-   - **Daily Feed Used** & **Add Feed Stock (Inward)** with `Female`/`Male` selector, isolated `bags` vs `kg`, and live **Estimated Remaining Feed Stock** per House & Bird Sex. *(Live — Phase 5)*
-   - **Mortality** tracking `females_count` and `males_count` with cumulative population bounds (`<= initial_females` / `initial_males`). *(Live — Phase 5)*
-5. **Houses & Batches (`/farms`):** Live overview of houses, primary assigned supervisors, active batches, `Week X + Yd` flock age, and Female/Male populations (read-only for Managers). *(Live — Phase 4)*
-6. **Employees (`/employees`, *Owner-Only*):** Searchable employee roster, Add/Edit/Soft-Deactivate with `ConfirmModal`, and monthly INR salary management. *(Live — Phase 4)*
-7. **Finance (`/finance`, *Owner-Only*):** Attendance-assisted Monthly Employee Salaries and Salary Payments (`Phase 6 Pending`; general expenses handled in Folio). *(Planned — Phase 6)*
-8. **Reports & Analytics (`/reports`):** Date-range presets (`Daily`, `Weekly`, `Monthly`, `Custom`, `Cumulative`) and House selector with reconciled CSV export. *(Planned — Phase 7)*
-9. **Activity & Audit Logs (`/audit-logs`, *Owner-Only*):** Append-only, filterable timeline with human-readable business labels, before/after diffs, and reasons. *(Live — Phase 4/5)*
-10. **Settings & Setup (`/settings`, *Owner-Only*):** Control engine for Houses (add/edit/deactivate/reactivate), Breeder Batches, and App User Access (with optional auto-add to Employee Roster). *(Live — Phase 4/5)*
+## 3. Non-Functional Requirements
+- **IST Date Pinning:** Both backend (`calculations.ts`) and frontend (`flockMath.ts`) pin calendar dates to `Asia/Kolkata`.
+- **Weak 4G Resilience:** 15-second `AbortController` fetch timeout, automatic 2x `GET` retry with backoff, global Offline/Back Online banner, `401` auto-redirect to `/login`, and in-memory house caching.
+- **Data Integrity:** Optimistic locking (`version` → `409 Conflict`), ACID transactions paired with append-only `audit_logs`, `sanitizeOptionalText(...)` on `CREATE`/`UPDATE`/`VOID`, CSV formula-injection neutralization, and rate limiting (`/auth/login` 10/15m, `/api` 300/m).

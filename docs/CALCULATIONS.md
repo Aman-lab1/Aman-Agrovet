@@ -1,50 +1,73 @@
-# Operational & Financial Calculations
+# AMAN Agrovet — Domain Calculations & Formulas
 
-> **Status:** Operational calculations (Sections 1–4) are **live** in `backend/src/utils/calculations.ts`, `backend/src/controllers/dashboard.controller.ts`, `eggProduction.controller.ts`, `feedConsumption.controller.ts`, `feedStock.controller.ts`, and `mortality.controller.ts`. Section 5 (Salaries & Salary Payments) is scheduled for **Phase 6**.
+All calculations are zero-division safe (returning `N/A` or `0` instead of `NaN` or `Infinity`), exclude soft-voided egg records (`is_deleted = true`), and use **Indian Standard Time (`Asia/Kolkata`)** calendar dates (`YYYY-MM-DD`).
 
-All operational and financial aggregates are **record-derived** directly from normalized PostgreSQL rows—never stored as manually incremented counters.
+---
 
-## 1. Flock Age & Population Math
+## 1. Flock Age & Live Bird Counts
 
-- **Flock Age on Date $D$:**
-  $$\text{weeks} = \text{starting\_age\_weeks} + \left\lfloor \frac{D - \text{placement\_date}}{7} \right\rfloor, \quad \text{days} = (D - \text{placement\_date}) \bmod 7$$
-  Displayed as `Week X + Yd`.
+- **Flock Age:**
+  $$\text{diffDays} = \max(0,\ \lfloor (\text{targetDate} - \text{housingDate}) / 86400000 \rfloor)$$
+  $$\text{weeks} = \text{startingAgeWeeks} + \lfloor \text{diffDays} / 7 \rfloor, \quad \text{days} = \text{diffDays} \bmod 7$$
+  - Displayed as `Week X + Yd`.
+  - For `closed` batches, `targetDate` freezes at `closed_date` and renders as `Week X + Yd (Final)`.
+- **Opening Live Birds on Date $D$ (Per Sex):**
+  $$\text{Opening Live Females}(D) = \max\Big(0,\ \text{initial\_females} - \sum_{m.\text{date} < D} (m.\text{females\_count} + m.\text{female\_culls})\Big)$$
+  $$\text{Opening Live Males}(D) = \max\Big(0,\ \text{initial\_males} - \sum_{m.\text{date} < D} (m.\text{males\_count} + m.\text{male\_culls})\Big)$$
+- **Current Live Birds (Up to End Date):**
+  - Derived directly from `initial_females - SUM(females_count + female_culls)` and `initial_males - SUM(males_count + male_culls)` (zero mutable counters).
+  - Cumulative depletion is strictly bounded to `<= initial_females` / `<= initial_males` on create and update, and `updateBatch` prevents lowering initial counts below recorded depletion.
+- **Male : Female Ratio:** `1 : (liveFemales / liveMales).toFixed(1)` (or `N/A` if `liveMales <= 0`).
 
-- **Opening Live Females / Males on Date $D$:**
-  $$\text{opening\_live\_birds}(D) = \text{initial\_count} - \sum \text{mortality strictly before } D$$
-  Computed separately for `female` and `male` birds; same-day mortality does not subtract from opening live birds for date $D$.
+---
 
-## 2. Mortality Percentages
+## 2. Egg Production, `HE %`, `HD %`, and Cold-Room HE Stock
 
-- **Daily / Period Mortality %:**
-  $$\text{Daily Mortality \%} = \frac{\text{daily\_deaths}}{\text{opening\_live\_birds}} \times 100$$
-  Computed separately for females, males, and total. Displayed as `N/A` when denominator is `0`.
+- **5 Egg Categories → Derived Totals:**
+  $$\text{Commercial Display} = \text{Commercial} + \text{Jumbo}$$
+  $$\text{Reject} = \text{Crack} + \text{Kacha}$$
+  $$\text{Total Eggs} = \text{Hatching (HE)} + \text{Commercial} + \text{Jumbo} + \text{Crack} + \text{Kacha}$$
+- **Hatching Egg % (`HE %`):**
+  $$\text{HE \%} = \frac{\text{Hatching (HE)}}{\text{Total Eggs}} \times 100$$
+- **Hen-Day % (`HD %`):**
+  - **Single Day:** $\frac{\text{Total Eggs}(D)}{\text{Opening Live Females}(D)} \times 100$.
+  - **Multi-Day Dashboard Ranges (`Last 7 Days`, `This Month`, `Cumulative`):** Uses **Hen-Days** (sum of daily opening live females across each distinct recorded collection date in the range, deduplicated by `(batchId, date)`):
+    $$\text{HD \%} = \frac{\sum \text{Total Eggs}}{\sum_{\text{distinct }(b, D)} \text{Opening Live Females}(b, D)} \times 100$$
+- **Remaining HE Stock (Cold-Room Balance):**
+  $$\text{Remaining HE Stock} = \text{HE Produced} - \text{HE Dispatched}$$
+  - **Live Mode (`All Batches`):** Produced HE sums active batches (`is_deleted = false AND status = 'active'`). Dispatched HE uses a `LEFT JOIN` on `flock_batches` with `(batch_id IS NULL OR status = 'active')`, so farm-wide dispatches (`batch_id IS NULL`) are always subtracted while closed-batch dispatches are excluded.
+  - **Batch-Scoped Mode (`?batchId=<id>`):** Lifetime `HE Produced − HE Dispatched` for that batch regardless of status.
+  - **Period KPIs (`periodHeProduced`, `periodHeDispatched`):** Obey both the active batch scope and the selected `startDate` / `endDate`.
 
-- **Cumulative Mortality %:**
-  $$\text{Cumulative Mortality \%} = \frac{\text{cumulative\_deaths}}{\text{initial\_birds}} \times 100$$
-  Cumulative mortality is enforced inside `db.transaction(...)` never to exceed `initial_females` or `initial_males`.
+---
 
-## 3. Egg Production Metrics
+## 3. Feed Conversion (`g/bird` ↔ `kg`) & Live Feed Stock
 
-- **Total Eggs:**
-  $$\text{total\_eggs} = \text{hatching\_eggs} + \text{commercial\_eggs} + \text{reject\_eggs}$$
+- **Supervisor `g/bird` Entry → Auto `kg` (`DailyProductionBlock.tsx`):**
+  $$\text{Female Feed (kg)} = \frac{\text{femaleGrams} \times \text{Opening Live Females}}{1000}, \quad \text{Male Feed (kg)} = \frac{\text{maleGrams} \times \text{Opening Live Males}}{1000}$$
+- **Daily `g/bird` Reporting (`feedConsumption.controller.ts`, `ReportsPage.tsx`, `ReportCharts.tsx`):**
+  - Same-day entries are aggregated per `(batchId, feedDate, birdSex)`, and `openingLiveBirds` is deduplicated per `(batchId, feedDate)` before summing bird-days:
+    $$\text{g/bird} = \frac{\text{Feed Given (kg)} \times 1000}{\text{Opening Live Birds}}$$
+- **Remaining Feed Stock (`kg`) per House & Sex (`inventory.service.ts`):**
+  $$\text{Remaining Feed (kg)} = \text{Inward Feed (kg)} - \text{Consumed Feed (kg)}$$
+  - Live mode excludes `status = 'closed'` consumption and scopes inward deliveries strictly after the house's latest closed batch `closed_date` (allowing up to a 3-day pre-housing buffer `PRE_HOUSING_FEED_BUFFER_DAYS = 3`).
 
-- **Hatching Egg % (HEP):**
-  $$\text{HEP \%} = \frac{\text{hatching\_eggs}}{\text{total\_eggs}} \times 100$$
+---
 
-- **Hen-Day Egg Production % (HDEP):**
-  $$\text{HDEP \%} = \frac{\text{total\_eggs}}{\text{opening\_live\_females}} \times 100$$
+## 4. The 11-KPI Batch Performance Summary (`computeBatchPerformanceKpis`)
 
-## 4. Feed Consumption & Stock Isolation
+Displayed in the bottom green-tinted `BatchPerformanceCard` on Reports (for both specific batches and `All Batches` active scope) and included in Excel (`Summary` sheet) and PDF exports. All divisions return `N/A` when the denominator is `<= 0`.
 
-- **Total Feed Used (Bags):** `SUM(quantity)` from `feed_consumption_records` where `unit = 'bags'`
-- **Total Feed Used (Kilograms):** `SUM(quantity)` from `feed_consumption_records` where `unit = 'kg'`
-- **Estimated Remaining Stock (per House & Bird Sex):**
-  $$\text{remaining\_bags} = \sum \text{inward\_bags} - \sum \text{used\_bags}, \quad \text{remaining\_kg} = \sum \text{inward\_kg} - \sum \text{used\_kg}$$
-- `bags` and `kg` are **never** automatically converted or summed together.
-
-## 5. Salary & Payment Arithmetic (INR ₹ — Phase 6)
-
-- Stored in PostgreSQL as `NUMERIC(12, 2)` and computed using **exact integer-paise arithmetic** ($1\text{ INR} = 100\text{ paise}$).
-- **Scope:** Strictly **Monthly Employee Salaries & Salary Payments** (general farm expenses are excluded and managed in **Folio**).
-- **Payment Reversal:** Marks a payment `is_reversed = true` with `reversal_reason`, restoring the outstanding salary balance cleanly.
+| # | KPI Label | Formula |
+| :-: | :--- | :--- |
+| 1 | **Total Female Feed (Kg)** | $\sum \text{Female Feed Consumed (kg)}$ |
+| 2 | **Total Male Feed (Kg)** | $\sum \text{Male Feed Consumed (kg)}$ |
+| 3 | **Total Feed (Kg)** | $\text{Total Female Feed (kg)} + \text{Total Male Feed (kg)}$ |
+| 4 | **Total Feed (Kg) / Henhoused** | $\text{Total Feed (kg)} \;/\; \text{initial\_housed\_females}$ |
+| 5 | **Total Eggs / Female** | $\text{Total Eggs} \;/\; \text{initial\_housed\_females}$ |
+| 6 | **Hatching Eggs / Female** | $\text{Total HE} \;/\; \text{initial\_housed\_females}$ |
+| 7 | **Hatching Egg %** | $(\text{Total HE} \;/\; \text{Total Eggs}) \times 100$ |
+| 8 | **Chicks / Female** | $\text{Total Chicks} \;/\; \text{initial\_housed\_females}$ *(returns `N/A` when chicks are not tracked)* |
+| 9 | **Feed (g) / HHE** | $(\text{Total Feed (kg)} \times 1000) \;/\; \text{Total Eggs}$ |
+| 10 | **Feed (g) / HHHE** | $(\text{Total Feed (kg)} \times 1000) \;/\; \text{Total HE}$ |
+| 11 | **Feed (g) / Chick** | $(\text{Total Feed (kg)} \times 1000) \;/\; \text{Total Chicks}$ *(returns `N/A` when chicks are not tracked)* |
