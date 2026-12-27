@@ -12,6 +12,8 @@ import { writeAuditLog } from '../services/audit.service.js';
 import {
   assertActiveBatch,
   assertIsoDate,
+  assertManagerHouseAccess,
+  assertManagerTodayOnly,
   assertNotFutureDate,
   assertOnOrAfterHousingDate,
   assertSafeInt,
@@ -228,11 +230,15 @@ export async function createEggProduction(
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
     const collectionDate = assertIsoDate(req.body?.collectionDate, 'collectionDate');
+    assertManagerTodayOnly(actor.role, collectionDate);
     assertNotFutureDate(collectionDate, 'Collection date');
     const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
       throw new HttpError(400, 'Valid flock batch is required.');
+    }
+    if (req.body?.houseId !== undefined && req.body?.houseId !== null && req.body?.houseId !== '') {
+      assertManagerHouseAccess(actor, Number(req.body.houseId));
     }
 
     const eggs = parseEggInputs(req.body);
@@ -255,6 +261,7 @@ export async function createEggProduction(
       if (!batch) {
         throw new HttpError(404, 'Selected flock batch not found.');
       }
+      assertManagerHouseAccess(actor, batch.houseId);
       assertActiveBatch(batch);
       assertOnOrAfterHousingDate(collectionDate, batch.placementDate, 'Collection date');
 

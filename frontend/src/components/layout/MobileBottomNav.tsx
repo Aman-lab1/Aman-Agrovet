@@ -11,13 +11,13 @@ export function MobileBottomNav() {
   const visibleItems = NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner);
   const byId = new Map(visibleItems.map((i) => [i.id, i]));
 
-  // Manager: Dashboard | + Add (highlighted center) | Notifications
-  // Owner: Dashboard | Reports | + Add (highlighted center) | Houses | More (Settings, Notifications, Audit Logs)
+  // Manager: Home | + Add (cleanly spaced, Notifications hidden for supervisors)
+  // Owner: Home | Reports | + Add (highlighted center) | Houses | More (Settings, Notifications, Audit Logs)
   const barItems: NavItem[] = isOwner
     ? (['dashboard', 'reports', 'add', 'houses']
         .map((id) => byId.get(id))
         .filter(Boolean) as NavItem[])
-    : (['dashboard', 'add', 'notifications']
+    : (['dashboard', 'add']
         .map((id) => byId.get(id))
         .filter(Boolean) as NavItem[]);
 

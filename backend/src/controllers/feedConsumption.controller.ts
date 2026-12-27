@@ -12,6 +12,8 @@ import { writeAuditLog } from '../services/audit.service.js';
 import {
   assertActiveBatch,
   assertIsoDate,
+  assertManagerHouseAccess,
+  assertManagerTodayOnly,
   assertNotFutureDate,
   assertOnOrAfterHousingDate,
   assertSafeDecimalKg,
@@ -236,6 +238,7 @@ export async function createFeedConsumption(
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
     const feedDate = assertIsoDate(req.body?.feedDate, 'feedDate');
+    assertManagerTodayOnly(actor.role, feedDate);
     assertNotFutureDate(feedDate, 'Feed date');
     const birdSex = parseBirdSex(req.body?.birdSex) ?? 'female';
     const feedType =
@@ -245,6 +248,9 @@ export async function createFeedConsumption(
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
       throw new HttpError(400, 'Valid flock batch is required.');
+    }
+    if (req.body?.houseId !== undefined && req.body?.houseId !== null && req.body?.houseId !== '') {
+      assertManagerHouseAccess(actor, Number(req.body.houseId));
     }
 
     const created = await db.transaction(async (tx) => {
@@ -267,6 +273,7 @@ export async function createFeedConsumption(
       if (!batch) {
         throw new HttpError(404, 'Selected flock batch not found.');
       }
+      assertManagerHouseAccess(actor, batch.houseId);
       assertActiveBatch(batch);
       assertOnOrAfterHousingDate(feedDate, batch.placementDate, 'Feed date');
 

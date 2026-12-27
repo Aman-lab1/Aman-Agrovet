@@ -7,6 +7,8 @@ import { writeAuditLog } from '../services/audit.service.js';
 import {
   assertActiveBatch,
   assertIsoDate,
+  assertManagerHouseAccess,
+  assertManagerTodayOnly,
   assertNotFutureDate,
   assertOnOrAfterHousingDate,
   assertSafeInt,
@@ -102,6 +104,7 @@ export async function createMortality(
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
     const mortalityDate = assertIsoDate(req.body?.mortalityDate, 'mortalityDate');
+    assertManagerTodayOnly(actor.role, mortalityDate);
     assertNotFutureDate(mortalityDate, 'Mortality date');
     const femaleMortality = parseNonNegativeInt(
       req.body?.femaleMortality ?? req.body?.femalesCount,
@@ -121,6 +124,9 @@ export async function createMortality(
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
       throw new HttpError(400, 'Valid flock batch is required.');
+    }
+    if (req.body?.houseId !== undefined && req.body?.houseId !== null && req.body?.houseId !== '') {
+      assertManagerHouseAccess(actor, Number(req.body.houseId));
     }
     if (femaleMortality + femaleCulls + maleMortality + maleCulls === 0) {
       throw new HttpError(400, 'Enter at least 1 Female or Male mortality or cull count.');
@@ -146,6 +152,7 @@ export async function createMortality(
       if (!batch) {
         throw new HttpError(404, 'Selected flock batch not found.');
       }
+      assertManagerHouseAccess(actor, batch.houseId);
       assertActiveBatch(batch);
       assertOnOrAfterHousingDate(mortalityDate, batch.placementDate, 'Mortality date');
 

@@ -23,7 +23,7 @@ export const NAV_ITEMS: NavItem[] = [
   {
     id: 'dashboard',
     label: 'Dashboard',
-    shortLabel: 'Dashboard',
+    shortLabel: 'Home',
     path: '/',
     icon: LayoutDashboard,
   },
@@ -41,6 +41,7 @@ export const NAV_ITEMS: NavItem[] = [
     shortLabel: 'Alerts',
     path: '/notifications',
     icon: Bell,
+    ownerOnly: true,
   },
   {
     id: 'reports',

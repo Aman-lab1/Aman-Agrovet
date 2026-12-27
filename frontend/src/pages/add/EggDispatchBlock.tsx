@@ -1,9 +1,18 @@
-import { AlertTriangle, ChevronDown, ChevronUp, Loader2, Truck } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, Truck } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import { createEggSale, fetchBatches } from '../../services/apiClient';
 import type { DashboardData, FlockBatch, House } from '../../types';
-import { formatNumber } from '../../utils/flockMath';
+import { formatFlockAgeCompact, formatNumber } from '../../utils/flockMath';
 import { BlockInlineFeedback } from './DailyProductionBlock';
+import {
+  EntryReceiptModal,
+  formatReceiptDate,
+  formatReceiptDatePill,
+  type ReceiptHeroStat,
+  type ReceiptSection,
+} from './EntryReceiptModal';
 
 function parseNonNegInt(raw: string): number {
   if (!raw.trim()) return 0;
@@ -19,6 +28,7 @@ interface EggDispatchBlockProps {
   houses: House[];
   dashboard: DashboardData | null;
   remainingHeStock: number;
+  onDoneRedirect: () => void;
   onRefreshContext: () => Promise<void>;
 }
 
@@ -30,8 +40,11 @@ export function EggDispatchBlock({
   houses,
   dashboard,
   remainingHeStock,
+  onDoneRedirect,
   onRefreshContext,
 }: EggDispatchBlockProps) {
+  const { user, isOwner } = useAuth();
+  const { toast } = useToast();
   const [saleDate, setSaleDate] = useState(today);
   const [saleHouseId, setSaleHouseId] = useState<string>(defaultHouseId);
   const [closedBatchId, setClosedBatchId] = useState<string>('');
@@ -44,6 +57,9 @@ export function EggDispatchBlock({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null,
   );
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [savedSummary, setSavedSummary] = useState<string | null>(null);
 
   useEffect(() => {
     if (defaultHouseId) {
@@ -67,7 +83,21 @@ export function EggDispatchBlock({
     };
   }, [open, allBatches.length]);
 
-  const houseIdNum = saleHouseId ? Number(saleHouseId) : null;
+  const houseIdNum = !isOwner
+    ? (user?.defaultHouseId ?? (saleHouseId ? Number(saleHouseId) : null))
+    : saleHouseId
+      ? Number(saleHouseId)
+      : null;
+
+  // Scoped Remaining HE Stock: for managers, always their assigned house; for owners,
+  // dynamically reflect the selected house's HE stock (or farm-wide total when "Farm-Wide").
+  const scopedRemainingHeStock = useMemo(() => {
+    if (houseIdNum && dashboard?.heStock.byHouse) {
+      const match = dashboard.heStock.byHouse.find((h) => h.houseId === houseIdNum);
+      if (match) return match.remainingHeStock;
+    }
+    return remainingHeStock;
+  }, [dashboard?.heStock.byHouse, houseIdNum, remainingHeStock]);
   const activeBatchForHouse = useMemo(
     () => (houseIdNum ? dashboard?.batches.find((b) => b.houseId === houseIdNum) ?? null : null),
     [dashboard, houseIdNum],
@@ -87,9 +117,11 @@ export function EggDispatchBlock({
     }
   }, [closedBatchId, closedBatchesForSelection]);
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    setReceiptError(null);
+    setSavedSummary(null);
 
     const qty = parseNonNegInt(saleQuantity);
     if (!saleDate) {
@@ -104,17 +136,21 @@ export function EggDispatchBlock({
       return;
     }
 
-    const selectedClosedBatch = closedBatchId
-      ? closedBatchesForSelection.find((b) => String(b.id) === closedBatchId) ?? null
-      : null;
+    setReviewOpen(true);
+  };
 
-    const effectiveHouseId = selectedClosedBatch
-      ? selectedClosedBatch.houseId
-      : houseIdNum;
+  const selectedClosedBatch = closedBatchId
+    ? closedBatchesForSelection.find((b) => String(b.id) === closedBatchId) ?? null
+    : null;
+
+  const handleConfirmSave = async () => {
+    const qty = parseNonNegInt(saleQuantity);
+    const effectiveHouseId = selectedClosedBatch ? selectedClosedBatch.houseId : houseIdNum;
     const effectiveBatchId = selectedClosedBatch
       ? selectedClosedBatch.id
       : (activeBatchForHouse?.id ?? null);
 
+    setReceiptError(null);
     setSaving(true);
     try {
       await createEggSale({
@@ -126,25 +162,85 @@ export function EggDispatchBlock({
         buyerParty: saleBuyer.trim() || undefined,
         notes: saleNotes.trim() || undefined,
       });
+      const houseLabel = selectedClosedBatch
+        ? selectedClosedBatch.houseName
+        : houseIdNum
+          ? (houses.find((h) => h.id === houseIdNum)?.houseName ?? 'House')
+          : 'Farm-Wide';
+      const batchLabel = selectedClosedBatch?.batchCode ?? activeBatchForHouse?.batchCode ?? null;
       setSaleQuantity('');
       setSaleVehicle('');
       setSaleBuyer('');
       setSaleNotes('');
       setClosedBatchId('');
-      setFeedback({
-        type: 'success',
-        message: `Dispatched ${formatNumber(qty)} Hatching Eggs (${saleDate})${selectedClosedBatch ? ` · ${selectedClosedBatch.batchCode}` : ''}.`,
-      });
-      await onRefreshContext();
+      setSavedSummary(
+        `${houseLabel}${batchLabel ? ` · ${batchLabel}` : ''} · ${formatReceiptDate(saleDate)}`,
+      );
+      void onRefreshContext();
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to save HE dispatch.',
-      });
+      const msg = err instanceof Error ? err.message : 'Failed to save HE dispatch.';
+      setReceiptError(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
   };
+
+  const dispatchQtyNum = Math.max(0, parseNonNegInt(saleQuantity));
+  const resultingHeStock = selectedClosedBatch
+    ? scopedRemainingHeStock
+    : scopedRemainingHeStock - dispatchQtyNum;
+
+  const targetHouseLabel = selectedClosedBatch
+    ? selectedClosedBatch.houseName
+    : houseIdNum
+      ? (houses.find((h) => h.id === houseIdNum)?.houseName ?? 'House')
+      : 'Farm-Wide';
+  const targetBatchLabel = selectedClosedBatch?.batchCode ?? activeBatchForHouse?.batchCode ?? null;
+  const targetWeekDay = activeBatchForHouse
+    ? formatFlockAgeCompact(
+        activeBatchForHouse.placementDate,
+        activeBatchForHouse.startingAgeWeeks,
+        saleDate,
+      )
+    : null;
+
+  const receiptHeroStats = useMemo<ReceiptHeroStat[]>(
+    () => [
+      {
+        label: 'Outgoing',
+        value: `−${formatNumber(dispatchQtyNum)} HE`,
+        subtext: targetHouseLabel,
+        tone: 'blue',
+      },
+      {
+        label: selectedClosedBatch ? 'Live Cold-Room Stock' : 'New Cold-Room Stock',
+        value: `${formatNumber(resultingHeStock)} HE`,
+        subtext: selectedClosedBatch
+          ? 'Unchanged (closed-batch clearance)'
+          : `Previous: ${formatNumber(scopedRemainingHeStock)} HE`,
+        tone: resultingHeStock < 0 ? 'red' : 'green',
+      },
+    ],
+    [
+      dispatchQtyNum,
+      targetHouseLabel,
+      selectedClosedBatch,
+      resultingHeStock,
+      scopedRemainingHeStock,
+    ],
+  );
+
+  const receiptSections = useMemo<ReceiptSection[]>(() => {
+    const rows: ReceiptSection['rows'] = [
+      { label: 'Vehicle No.', value: saleVehicle.trim() || '—', accent: saleVehicle.trim() ? undefined : 'muted' },
+      { label: 'Buyer / Hatchery Party', value: saleBuyer.trim() || '—', accent: saleBuyer.trim() ? undefined : 'muted' },
+    ];
+    if (saleNotes.trim()) {
+      rows.push({ label: 'Notes', value: saleNotes.trim(), accent: 'muted' });
+    }
+    return [{ heading: 'DISPATCH DETAILS', rows }];
+  }, [saleVehicle, saleBuyer, saleNotes]);
 
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
@@ -169,7 +265,7 @@ export function EggDispatchBlock({
         </div>
         <div className="flex items-center gap-2">
           <span className="rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1 font-mono text-xs font-bold text-primary">
-            HE Stock: {formatNumber(remainingHeStock)}
+            HE Stock: {formatNumber(scopedRemainingHeStock)}
           </span>
           {open ? (
             <ChevronUp className="h-5 w-5 text-muted" aria-hidden="true" />
@@ -197,27 +293,39 @@ export function EggDispatchBlock({
             </div>
 
             <div>
-              <label htmlFor="sale-house" className="block text-xs font-medium text-foreground">
-                House (Optional)
-              </label>
-              <select
-                id="sale-house"
-                value={saleHouseId}
-                onChange={(e) => setSaleHouseId(e.target.value)}
-                className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-              >
-                <option value="">Farm-Wide (All Houses)</option>
-                {houses.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.houseName}
-                  </option>
-                ))}
-              </select>
+              {isOwner ? (
+                <>
+                  <label htmlFor="sale-house" className="block text-xs font-medium text-foreground">
+                    House (Optional)
+                  </label>
+                  <select
+                    id="sale-house"
+                    value={saleHouseId}
+                    onChange={(e) => setSaleHouseId(e.target.value)}
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  >
+                    <option value="">Farm-Wide (All Houses)</option>
+                    {houses.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.houseName}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <>
+                  <span className="block text-xs font-semibold text-foreground">House</span>
+                  <div className="mt-1 flex min-h-[46px] items-center rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground">
+                    {targetHouseLabel}
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
           {/* Optional Closed Batch selector for late cold-room clearance */}
-          {closedBatchesForSelection.length > 0 && (!activeBatchForHouse || remainingHeStock <= 0) && (
+          {closedBatchesForSelection.length > 0 &&
+            (!activeBatchForHouse || scopedRemainingHeStock <= 0) && (
             <div>
               <label
                 htmlFor="sale-closed-batch"
@@ -242,14 +350,15 @@ export function EggDispatchBlock({
           )}
 
           {/* Subtle warning if dispatching against 0 live active HE Stock */}
-          {!closedBatchId && remainingHeStock <= 0 && (
+          {!closedBatchId && scopedRemainingHeStock <= 0 && (
             <div
               role="status"
               className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900"
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
               <span>
-                Live active HE Stock is currently <strong>{formatNumber(remainingHeStock)}</strong>.
+                Live active HE Stock is currently{' '}
+                <strong>{formatNumber(scopedRemainingHeStock)}</strong>.
                 If clearing leftover eggs from a closed batch, select that closed batch above so
                 live stock does not go negative.
               </span>
@@ -325,11 +434,33 @@ export function EggDispatchBlock({
             disabled={saving}
             className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            <span>{saving ? 'Saving...' : 'Save Hatching Eggs Sent Out'}</span>
+            <span>Review &amp; Save HE Dispatch</span>
           </button>
         </form>
       )}
+
+      <EntryReceiptModal
+        open={reviewOpen}
+        accent="dispatch"
+        title="HE Dispatch Review"
+        metadataLine={`${targetHouseLabel}${targetBatchLabel ? ` · ${targetBatchLabel}` : ''} · ${user?.fullName ?? 'Supervisor'}`}
+        dateBadge={formatReceiptDatePill(saleDate, targetWeekDay)}
+        heroStats={receiptHeroStats}
+        sections={receiptSections}
+        error={receiptError}
+        submitting={saving}
+        savedSummary={savedSummary}
+        onConfirm={() => void handleConfirmSave()}
+        onCancel={() => {
+          setReviewOpen(false);
+          setReceiptError(null);
+        }}
+        onDone={() => {
+          setReviewOpen(false);
+          setSavedSummary(null);
+          onDoneRedirect();
+        }}
+      />
     </section>
   );
 }

@@ -15,9 +15,11 @@ import {
 } from '../services/inventory.service.js';
 import {
   assertIsoDate,
+  assertManagerHouseAccess,
   assertNotFutureDate,
   assertSafeDecimalKg,
   parseOptionalIsoDate,
+  resolveScopedHouseId,
   sanitizeOptionalText,
 } from '../utils/validation.js';
 
@@ -139,6 +141,7 @@ export async function createFeedStock(
     if (!Number.isInteger(houseId) || houseId <= 0) {
       throw new HttpError(400, 'Valid house is required.');
     }
+    assertManagerHouseAccess(actor, houseId);
     if (!birdSex) {
       throw new HttpError(400, 'Bird sex (female or male) is required.');
     }
@@ -301,16 +304,20 @@ export async function getFeedStockSummary(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const houseIdFilter = req.query.houseId ? Number(req.query.houseId) : null;
+    const actor = req.user!;
+    const rawHouseId = req.query.houseId ? Number(req.query.houseId) : null;
+    const scopedHouseId = resolveScopedHouseId(actor, rawHouseId);
     const batchIdFilter = req.query.batchId ? Number(req.query.batchId) : null;
     const validBatchId =
-      batchIdFilter && Number.isInteger(batchIdFilter) && batchIdFilter > 0
-        ? batchIdFilter
-        : null;
+      actor.role === 'manager'
+        ? null
+        : batchIdFilter && Number.isInteger(batchIdFilter) && batchIdFilter > 0
+          ? batchIdFilter
+          : null;
 
     const items = validBatchId
       ? await getBatchFeedStockSummary(validBatchId)
-      : await getLiveFeedStockByHouseSex({ houseId: houseIdFilter });
+      : await getLiveFeedStockByHouseSex({ houseId: scopedHouseId });
 
     const summary = items.map((item) => ({
       houseId: item.houseId,

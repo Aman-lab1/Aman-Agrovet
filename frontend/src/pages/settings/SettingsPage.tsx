@@ -4,7 +4,9 @@ import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
 import { PasscodeResetModal } from '../../components/common/PasscodeResetModal';
 import { RefreshingBar, SettingsSkeleton } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import {
+  ApiError,
   closeBatch,
   deactivateHouse,
   fetchBatches,
@@ -29,12 +31,26 @@ type PendingConfirm =
 
 export function SettingsPage() {
   const { isOwner, user: currentUser } = useAuth();
+  const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<SetupTab>('houses');
   const [houses, setHouses] = useState<House[]>([]);
   const [batches, setBatches] = useState<FlockBatch[]>([]);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handleNotify = useCallback(
+    (next: { type: 'success' | 'error'; text: string } | null) => {
+      setBanner(next);
+      if (!next) return;
+      if (next.type === 'success') {
+        toast.success(next.text);
+      } else {
+        toast.error(next.text);
+      }
+    },
+    [toast],
+  );
 
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -82,27 +98,27 @@ export function SettingsPage() {
           version: pendingConfirm.house.version,
           reason: reason || undefined,
         });
-        setBanner({ type: 'success', text: `Deactivated ${pendingConfirm.house.houseName}.` });
+        handleNotify({ type: 'success', text: `Deactivated ${pendingConfirm.house.houseName}.` });
       } else if (pendingConfirm.kind === 'reactivate-house') {
         await reactivateHouse(pendingConfirm.house.id, {
           version: pendingConfirm.house.version,
           reason: reason || undefined,
         });
-        setBanner({ type: 'success', text: `Reactivated ${pendingConfirm.house.houseName}.` });
+        handleNotify({ type: 'success', text: `Reactivated ${pendingConfirm.house.houseName}.` });
       } else if (pendingConfirm.kind === 'close-batch') {
         await closeBatch(pendingConfirm.batch.id, {
           version: pendingConfirm.batch.version,
           closedDate: getTodayIsoDate(),
           reason: reason || 'Closed by Business Owner',
         });
-        setBanner({ type: 'success', text: `Closed batch ${pendingConfirm.batch.batchCode}.` });
+        handleNotify({ type: 'success', text: `Closed batch ${pendingConfirm.batch.batchCode}.` });
       } else if (pendingConfirm.kind === 'toggle-user') {
         const u = pendingConfirm.targetUser;
         await updateUser(u.id, {
           isActive: !u.isActive,
           reason: reason || (u.isActive ? 'Deactivated by Owner' : 'Reactivated by Owner'),
         });
-        setBanner({
+        handleNotify({
           type: 'success',
           text: `${u.isActive ? 'Deactivated' : 'Reactivated'} ${u.username}.`,
         });
@@ -110,10 +126,13 @@ export function SettingsPage() {
       setPendingConfirm(null);
       await loadAll();
     } catch (err) {
-      setBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Action failed',
-      });
+      const msg = err instanceof Error ? err.message : 'Action failed';
+      setBanner({ type: 'error', text: msg });
+      if (err instanceof ApiError && err.statusCode === 409) {
+        toast.warning(msg);
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setConfirmBusy(false);
     }
@@ -128,13 +147,16 @@ export function SettingsPage() {
         passcode: newPasscodeValue,
         reason: 'Passcode reset by Business Owner',
       });
-      setBanner({ type: 'success', text: `Reset passcode for ${resetTarget.username}.` });
+      handleNotify({ type: 'success', text: `Reset passcode for ${resetTarget.username}.` });
       setResetTarget(null);
     } catch (err) {
-      setBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to reset passcode',
-      });
+      const msg = err instanceof Error ? err.message : 'Failed to reset passcode';
+      setBanner({ type: 'error', text: msg });
+      if (err instanceof ApiError && err.statusCode === 409) {
+        toast.warning(msg);
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setResetBusy(false);
     }
@@ -242,7 +264,7 @@ export function SettingsPage() {
           {activeTab === 'houses' && (
             <HousesSettingsTab
               houses={houses}
-              onNotify={setBanner}
+              onNotify={handleNotify}
               onReload={loadAll}
               onRequestDeactivate={(house) =>
                 setPendingConfirm({ kind: 'deactivate-house', house })
@@ -257,7 +279,7 @@ export function SettingsPage() {
             <BatchesSettingsTab
               houses={houses}
               batches={batches}
-              onNotify={setBanner}
+              onNotify={handleNotify}
               onReload={loadAll}
               onRequestCloseBatch={(batch) => setPendingConfirm({ kind: 'close-batch', batch })}
             />
@@ -268,7 +290,7 @@ export function SettingsPage() {
               houses={houses}
               users={users}
               currentUserId={currentUser?.id}
-              onNotify={setBanner}
+              onNotify={handleNotify}
               onReload={loadAll}
               onRequestResetPasscode={setResetTarget}
               onRequestToggleUser={(targetUser) =>

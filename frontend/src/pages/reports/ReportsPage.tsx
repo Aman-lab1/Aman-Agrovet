@@ -5,7 +5,9 @@ import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
 import { RefreshingBar, TableSkeleton } from '../../components/common/Skeletons';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import {
+  ApiError,
   deleteEggSale,
   deleteFeedConsumption,
   deleteMortality,
@@ -133,6 +135,7 @@ function buildFeedReportRows(
 
 export function ReportsPage() {
   const { isOwner } = useAuth();
+  const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const today = useMemo(() => getTodayIsoDate(), []);
 
@@ -468,8 +471,11 @@ export function ReportsPage() {
     setExportError(null);
     try {
       exportReportCsv(activeTab, buildExportContext());
+      toast.success('CSV report downloaded.');
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Failed to export CSV');
+      const msg = err instanceof Error ? err.message : 'Failed to export CSV';
+      setExportError(msg);
+      toast.error(msg);
     }
   };
 
@@ -508,8 +514,11 @@ export function ReportsPage() {
       }
 
       await exportReportExcel(buildExportContext(overrides));
+      toast.success('Excel workbook (.xlsx) downloaded.');
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Failed to export Excel workbook');
+      const msg = err instanceof Error ? err.message : 'Failed to export Excel workbook';
+      setExportError(msg);
+      toast.error(msg);
     } finally {
       setExporting(null);
     }
@@ -534,8 +543,11 @@ export function ReportsPage() {
         }
       }
       await exportReportPdf(activeTab, buildExportContext(overrides));
+      toast.success('PDF report downloaded.');
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Failed to export PDF');
+      const msg = err instanceof Error ? err.message : 'Failed to export PDF';
+      setExportError(msg);
+      toast.error(msg);
     } finally {
       setExporting(null);
     }
@@ -547,50 +559,44 @@ export function ReportsPage() {
     setActionBanner(null);
     const effectiveReason = reason.trim() || 'Deleted by Business Owner';
     try {
+      let successMsg = '';
       if (deleteTarget.kind === 'egg') {
         await voidEggProduction(deleteTarget.record.id, {
           version: deleteTarget.record.version,
           reason: effectiveReason,
         });
-        setActionBanner({
-          type: 'success',
-          text: `Deleted egg log (${deleteTarget.record.collectionDate}).`,
-        });
+        successMsg = `Deleted egg log (${deleteTarget.record.collectionDate}).`;
       } else if (deleteTarget.kind === 'sale') {
         await deleteEggSale(deleteTarget.record.id, {
           version: deleteTarget.record.version,
           reason: effectiveReason,
         });
-        setActionBanner({
-          type: 'success',
-          text: `Deleted HE dispatch (${deleteTarget.record.saleDate}).`,
-        });
+        successMsg = `Deleted HE dispatch (${deleteTarget.record.saleDate}).`;
       } else if (deleteTarget.kind === 'feed') {
         await deleteFeedConsumption(deleteTarget.record.id, {
           version: deleteTarget.record.version,
           reason: effectiveReason,
         });
-        setActionBanner({
-          type: 'success',
-          text: `Deleted feed log (${deleteTarget.record.feedDate}).`,
-        });
+        successMsg = `Deleted feed log (${deleteTarget.record.feedDate}).`;
       } else {
         await deleteMortality(deleteTarget.record.id, {
           version: deleteTarget.record.version,
           reason: effectiveReason,
         });
-        setActionBanner({
-          type: 'success',
-          text: `Deleted mortality & culls log (${deleteTarget.record.mortalityDate}).`,
-        });
+        successMsg = `Deleted mortality & culls log (${deleteTarget.record.mortalityDate}).`;
       }
+      setActionBanner({ type: 'success', text: successMsg });
+      toast.success(successMsg);
       setDeleteTarget(null);
       setReloadNonce((n) => n + 1);
     } catch (err) {
-      setActionBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to delete record.',
-      });
+      const msg = err instanceof Error ? err.message : 'Failed to delete record.';
+      setActionBanner({ type: 'error', text: msg });
+      if (err instanceof ApiError && err.statusCode === 409) {
+        toast.warning(msg);
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setDeleteBusy(false);
     }
@@ -893,6 +899,7 @@ export function ReportsPage() {
         onSaved={(message) => {
           setEditTarget(null);
           setActionBanner({ type: 'success', text: message });
+          toast.success(message);
           setReloadNonce((n) => n + 1);
         }}
       />

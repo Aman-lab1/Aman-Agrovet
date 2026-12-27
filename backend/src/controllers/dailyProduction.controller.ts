@@ -13,6 +13,8 @@ import { writeAuditLog } from '../services/audit.service.js';
 import {
   assertActiveBatch,
   assertIsoDate,
+  assertManagerHouseAccess,
+  assertManagerTodayOnly,
   assertNotFutureDate,
   assertOnOrAfterHousingDate,
   assertSafeDecimalKg,
@@ -39,12 +41,16 @@ export async function createDailyProduction(
     const actor = req.user!;
     const batchId = Number(req.body?.batchId);
     const entryDate = assertIsoDate(req.body?.entryDate, 'Entry date');
+    assertManagerTodayOnly(actor.role, entryDate);
     assertNotFutureDate(entryDate, 'Entry date');
     const allowDuplicate = Boolean(req.body?.allowDuplicate);
     const notes = sanitizeOptionalText(req.body?.notes, 'notes', 1000);
 
     if (!Number.isInteger(batchId) || batchId <= 0) {
       throw new HttpError(400, 'Valid flock batch is required.');
+    }
+    if (req.body?.houseId !== undefined && req.body?.houseId !== null && req.body?.houseId !== '') {
+      assertManagerHouseAccess(actor, Number(req.body.houseId));
     }
 
     // Parse optional Depletion section
@@ -174,6 +180,7 @@ export async function createDailyProduction(
       if (!batch) {
         throw new HttpError(404, 'Selected flock batch not found.');
       }
+      assertManagerHouseAccess(actor, batch.houseId);
       assertActiveBatch(batch);
       assertOnOrAfterHousingDate(entryDate, batch.placementDate, 'Entry date');
 

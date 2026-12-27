@@ -22,20 +22,31 @@ export function shiftIsoDate(isoDate: string, deltaDays: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+export function getWeekdayShort(isoDate: string): string {
+  const ms = Date.parse(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(ms)) return '';
+  return WEEKDAY_SHORT[new Date(ms).getUTCDay()] ?? '';
+}
+
 export function calculateFlockAge(
   placementDateIso: string,
   startingAgeWeeks: number,
   targetDateIso: string,
-): { weeks: number; days: number; label: string } {
+): { weeks: number; days: number; weekday: string; label: string; shortLabel: string } {
   const placementMs = Date.parse(`${placementDateIso}T00:00:00Z`);
   const targetMs = Date.parse(`${targetDateIso}T00:00:00Z`);
   const diffDays = Math.max(0, Math.floor((targetMs - placementMs) / (1000 * 60 * 60 * 24)));
   const weeks = startingAgeWeeks + Math.floor(diffDays / 7);
-  const days = diffDays % 7;
+  const days = (diffDays % 7) + 1; // 1-indexed: Day 1 .. Day 7 (Mon=1 .. Sun=7 for Mon housing)
+  const weekday = getWeekdayShort(targetDateIso);
   return {
     weeks,
     days,
-    label: `Week ${weeks} + ${days}d`,
+    weekday,
+    label: weekday ? `Week ${weeks} · Day ${days} · ${weekday}` : `Week ${weeks} · Day ${days}`,
+    shortLabel: `Wk ${weeks} · Day ${days}`,
   };
 }
 

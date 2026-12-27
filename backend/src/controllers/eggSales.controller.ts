@@ -12,10 +12,12 @@ import { writeAuditLog } from '../services/audit.service.js';
 import { getHeStockSummary } from '../services/inventory.service.js';
 import {
   assertIsoDate,
+  assertManagerHouseAccess,
   assertNotFutureDate,
   assertOnOrAfterHousingDate,
   assertSafeInt,
   parseOptionalIsoDate,
+  resolveScopedHouseId,
   sanitizeOptionalText,
 } from '../utils/validation.js';
 
@@ -102,8 +104,11 @@ export async function getEggSalesSummary(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const houseId = req.query.houseId ? Number(req.query.houseId) : null;
-    const batchId = req.query.batchId ? Number(req.query.batchId) : null;
+    const actor = req.user!;
+    const rawHouseId = req.query.houseId ? Number(req.query.houseId) : null;
+    const houseId = resolveScopedHouseId(actor, rawHouseId);
+    const rawBatchId = req.query.batchId ? Number(req.query.batchId) : null;
+    const batchId = actor.role === 'manager' ? null : rawBatchId;
     const startDate = parseOptionalIsoDate(req.query.startDate, 'startDate');
     const endDate = parseOptionalIsoDate(req.query.endDate, 'endDate');
     const summary = await getHeStockSummary({ houseId, batchId, startDate, endDate });
@@ -172,6 +177,8 @@ export async function createEggSale(
         }
         houseName = house.houseName;
       }
+
+      assertManagerHouseAccess(actor, houseId);
 
       const [row] = await tx
         .insert(eggSales)

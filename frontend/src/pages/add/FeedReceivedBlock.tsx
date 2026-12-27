@@ -1,8 +1,19 @@
-import { ChevronDown, ChevronUp, Loader2, PackagePlus } from 'lucide-react';
+import { ChevronDown, ChevronUp, PackagePlus } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import { createFeedStock } from '../../services/apiClient';
 import type { BirdSex, DashboardData, House } from '../../types';
+import { formatFlockAgeCompact } from '../../utils/flockMath';
 import { BlockInlineFeedback } from './DailyProductionBlock';
+import {
+  EntryReceiptModal,
+  formatKg,
+  formatReceiptDate,
+  formatReceiptDatePill,
+  type ReceiptHeroStat,
+  type ReceiptSection,
+} from './EntryReceiptModal';
 
 function parseNonNegFloat(raw: string): number {
   if (!raw.trim()) return 0;
@@ -17,6 +28,7 @@ interface FeedReceivedBlockProps {
   defaultHouseId: string;
   houses: House[];
   dashboard: DashboardData | null;
+  onDoneRedirect: () => void;
   onRefreshContext: () => Promise<void>;
 }
 
@@ -27,8 +39,11 @@ export function FeedReceivedBlock({
   defaultHouseId,
   houses,
   dashboard,
+  onDoneRedirect,
   onRefreshContext,
 }: FeedReceivedBlockProps) {
+  const { user, isOwner } = useAuth();
+  const { toast } = useToast();
   const [stockHouseId, setStockHouseId] = useState<string>(defaultHouseId);
   const [stockDate, setStockDate] = useState(today);
   const [stockBirdSex, setStockBirdSex] = useState<BirdSex>('female');
@@ -38,6 +53,9 @@ export function FeedReceivedBlock({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null,
   );
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [savedSummary, setSavedSummary] = useState<string | null>(null);
 
   useEffect(() => {
     if (defaultHouseId) {
@@ -63,9 +81,11 @@ export function FeedReceivedBlock({
     );
   }, [dashboard, stockHouseNum]);
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    setReceiptError(null);
+    setSavedSummary(null);
 
     const hId = Number(stockHouseId);
     const kg = parseNonNegFloat(stockQuantityKg);
@@ -83,6 +103,13 @@ export function FeedReceivedBlock({
       return;
     }
 
+    setReviewOpen(true);
+  };
+
+  const handleConfirmSave = async () => {
+    const hId = Number(stockHouseId);
+    const kg = parseNonNegFloat(stockQuantityKg);
+    setReceiptError(null);
     setSaving(true);
     try {
       await createFeedStock({
@@ -94,22 +121,66 @@ export function FeedReceivedBlock({
         notes: stockNotes.trim() || undefined,
       });
       const houseName = houses.find((h) => h.id === hId)?.houseName ?? 'House';
+      const activeBatch = dashboard?.batches.find((b) => b.houseId === hId) ?? null;
       setStockQuantityKg('');
       setStockNotes('');
-      setFeedback({
-        type: 'success',
-        message: `Added ${kg.toFixed(2)} kg (${stockBirdSex === 'female' ? 'Female' : 'Male'}) to ${houseName}.`,
-      });
-      await onRefreshContext();
+      setSavedSummary(
+        `${houseName}${activeBatch ? ` · ${activeBatch.batchCode}` : ''} · ${formatReceiptDate(stockDate)}`,
+      );
+      void onRefreshContext();
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to save feed received entry.',
-      });
+      const msg = err instanceof Error ? err.message : 'Failed to save feed received entry.';
+      setReceiptError(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
   };
+
+  const selectedHouseName =
+    houses.find((h) => String(h.id) === stockHouseId)?.houseName ?? 'House';
+  const matchedBatch = stockHouseNum
+    ? dashboard?.batches.find((b) => b.houseId === stockHouseNum) ?? null
+    : null;
+  const stockWeekDay = matchedBatch
+    ? formatFlockAgeCompact(matchedBatch.placementDate, matchedBatch.startingAgeWeeks, stockDate)
+    : null;
+
+  const feedReceivedKg = Math.max(0, parseNonNegFloat(stockQuantityKg));
+  const currentSexStockKg =
+    stockBirdSex === 'female' ? stockHouseFemaleRem : stockHouseMaleRem;
+
+  const receiptHeroStats = useMemo<ReceiptHeroStat[]>(
+    () => [
+      {
+        label: stockBirdSex === 'female' ? 'Female Feed' : 'Male Feed',
+        value: `+${formatKg(feedReceivedKg)} kg`,
+        subtext: `${selectedHouseName} · Incoming Delivery`,
+        tone: 'amber',
+      },
+    ],
+    [stockBirdSex, feedReceivedKg, selectedHouseName],
+  );
+
+  const receiptSections = useMemo<ReceiptSection[]>(() => {
+    const feedTypeLabel =
+      stockBirdSex === 'female' ? 'Female Breeder Feed' : 'Male Breeder Feed';
+    const rows: ReceiptSection['rows'] = [
+      { label: 'Feed Type', value: feedTypeLabel },
+    ];
+    if (currentSexStockKg !== null) {
+      const nextStock = currentSexStockKg + feedReceivedKg;
+      rows.push({
+        label: 'Before → New Stock',
+        value: `${formatKg(currentSexStockKg)} kg → ${formatKg(nextStock)} kg`,
+        accent: nextStock < 0 ? 'alert' : 'primary',
+      });
+    }
+    if (stockNotes.trim()) {
+      rows.push({ label: 'Notes', value: stockNotes.trim(), accent: 'muted' });
+    }
+    return [{ heading: 'FEED DELIVERY DETAILS', rows }];
+  }, [stockBirdSex, currentSexStockKg, feedReceivedKg, stockNotes]);
 
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
@@ -168,22 +239,33 @@ export function FeedReceivedBlock({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="stock-house" className="block text-xs font-semibold text-foreground">
-                House
-              </label>
-              <select
-                id="stock-house"
-                value={stockHouseId}
-                onChange={(e) => setStockHouseId(e.target.value)}
-                required
-                className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-              >
-                {houses.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.houseName}
-                  </option>
-                ))}
-              </select>
+              {isOwner ? (
+                <>
+                  <label htmlFor="stock-house" className="block text-xs font-semibold text-foreground">
+                    House
+                  </label>
+                  <select
+                    id="stock-house"
+                    value={stockHouseId}
+                    onChange={(e) => setStockHouseId(e.target.value)}
+                    required
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  >
+                    {houses.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.houseName}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <>
+                  <span className="block text-xs font-semibold text-foreground">House</span>
+                  <div className="mt-1 flex min-h-[46px] items-center rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground">
+                    {selectedHouseName}
+                  </div>
+                </>
+              )}
             </div>
 
             <div>
@@ -265,11 +347,33 @@ export function FeedReceivedBlock({
             disabled={saving}
             className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            <span>{saving ? 'Saving Feed Restock...' : 'Save Feed Received'}</span>
+            <span>Review &amp; Save Feed Received</span>
           </button>
         </form>
       )}
+
+      <EntryReceiptModal
+        open={reviewOpen}
+        accent="feed"
+        title="Feed Received Review"
+        metadataLine={`${selectedHouseName}${matchedBatch ? ` · ${matchedBatch.batchCode}` : ''} · ${user?.fullName ?? 'Supervisor'}`}
+        dateBadge={formatReceiptDatePill(stockDate, stockWeekDay)}
+        heroStats={receiptHeroStats}
+        sections={receiptSections}
+        error={receiptError}
+        submitting={saving}
+        savedSummary={savedSummary}
+        onConfirm={() => void handleConfirmSave()}
+        onCancel={() => {
+          setReviewOpen(false);
+          setReceiptError(null);
+        }}
+        onDone={() => {
+          setReviewOpen(false);
+          setSavedSummary(null);
+          onDoneRedirect();
+        }}
+      />
     </section>
   );
 }

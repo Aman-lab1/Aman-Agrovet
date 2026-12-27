@@ -47,6 +47,60 @@ export function assertActiveBatch(batch: { status: string; batchCode: string }):
   }
 }
 
+export function assertManagerTodayOnly(actorRole: string, isoDate: string): void {
+  if (actorRole === 'manager' && isoDate !== getTodayIsoDate()) {
+    throw new HttpError(
+      403,
+      "Supervisors can only submit today's Daily Production entry. Please ask the Owner to log past dates.",
+    );
+  }
+}
+
+export function resolveScopedHouseId(
+  actor: { role: string; defaultHouseId: number | null },
+  requestedHouseId: number | null,
+): number | null {
+  if (actor.role === 'manager') {
+    if (
+      !actor.defaultHouseId ||
+      !Number.isInteger(actor.defaultHouseId) ||
+      actor.defaultHouseId <= 0
+    ) {
+      throw new HttpError(
+        403,
+        'No house is assigned to your supervisor account yet. Please ask the Business Owner to assign a house in Settings.',
+      );
+    }
+    return actor.defaultHouseId;
+  }
+  return requestedHouseId && Number.isInteger(requestedHouseId) && requestedHouseId > 0
+    ? requestedHouseId
+    : null;
+}
+
+export function assertManagerHouseAccess(
+  actor: { role: string; defaultHouseId: number | null },
+  targetHouseId: number | null,
+): void {
+  if (actor.role !== 'manager') return;
+  if (
+    !actor.defaultHouseId ||
+    !Number.isInteger(actor.defaultHouseId) ||
+    actor.defaultHouseId <= 0
+  ) {
+    throw new HttpError(
+      403,
+      'No house is assigned to your supervisor account yet. Please ask the Business Owner to assign a house in Settings.',
+    );
+  }
+  if (targetHouseId === null || targetHouseId !== actor.defaultHouseId) {
+    throw new HttpError(
+      403,
+      'Supervisors can only submit entries for their assigned house.',
+    );
+  }
+}
+
 export function parseOptionalIsoDate(raw: unknown, fieldName: string): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
   return assertIsoDate(raw, fieldName);

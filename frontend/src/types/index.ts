@@ -285,6 +285,32 @@ export interface DashboardBatchMetric {
   feedKg: number;
 }
 
+export interface DashboardRecentDay {
+  date: string;
+  weekday: string;
+  weekDayLabel: string;
+  totalEggs: number;
+  hatchingEggs: number;
+  depletion: number;
+  feedKg: number;
+}
+
+export interface DashboardTodaySnapshot extends DashboardRecentDay {
+  totalEggsDelta: number;
+  hatchingEggsDelta: number;
+  depletionDelta: number;
+  feedKgDelta: number;
+}
+
+export interface DashboardHouseHeStock {
+  houseId: number;
+  houseCode: string;
+  houseName: string;
+  totalProduced: number;
+  totalDispatched: number;
+  remainingHeStock: number;
+}
+
 export interface DashboardData {
   range: DashboardRange;
   referenceDate: string;
@@ -307,10 +333,13 @@ export interface DashboardData {
     totalProduced: number;
     totalDispatched: number;
     remainingHeStock: number;
+    byHouse?: DashboardHouseHeStock[];
   };
   feedStockByHouseSex: DashboardFeedStockRow[];
   flock: DashboardFlockSummary;
   batches: DashboardBatchMetric[];
+  todaySnapshot?: DashboardTodaySnapshot;
+  recentDays?: DashboardRecentDay[];
 }
 
 export type NotificationType = 'daily_production' | 'feed_received' | 'he_dispatch';

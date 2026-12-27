@@ -3,6 +3,14 @@
  * Follows docs/CALCULATIONS.md specifications.
  */
 
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+export function getWeekdayShort(isoDate: string): string {
+  const ms = Date.parse(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(ms)) return '';
+  return WEEKDAY_SHORT[new Date(ms).getUTCDay()] ?? '';
+}
+
 export function formatFlockAge(
   placementDateIso: string,
   startingAgeWeeks: number,
@@ -12,8 +20,22 @@ export function formatFlockAge(
   const targetMs = Date.parse(`${targetDateIso}T00:00:00Z`);
   const diffDays = Math.max(0, Math.floor((targetMs - placementMs) / (1000 * 60 * 60 * 24)));
   const weeks = startingAgeWeeks + Math.floor(diffDays / 7);
-  const days = diffDays % 7;
-  return `Week ${weeks} + ${days}d`;
+  const days = (diffDays % 7) + 1; // 1-indexed: Day 1 .. Day 7
+  const weekday = getWeekdayShort(targetDateIso);
+  return weekday ? `Week ${weeks} · Day ${days} · ${weekday}` : `Week ${weeks} · Day ${days}`;
+}
+
+export function formatFlockAgeCompact(
+  placementDateIso: string,
+  startingAgeWeeks: number,
+  targetDateIso: string,
+): string {
+  const placementMs = Date.parse(`${placementDateIso}T00:00:00Z`);
+  const targetMs = Date.parse(`${targetDateIso}T00:00:00Z`);
+  const diffDays = Math.max(0, Math.floor((targetMs - placementMs) / (1000 * 60 * 60 * 24)));
+  const weeks = startingAgeWeeks + Math.floor(diffDays / 7);
+  const days = (diffDays % 7) + 1;
+  return `Wk ${weeks} · Day ${days}`;
 }
 
 export function formatMaleFemaleRatio(females: number, males: number): string {

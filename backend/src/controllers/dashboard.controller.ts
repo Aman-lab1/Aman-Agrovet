@@ -16,9 +16,11 @@ import {
   calculateFlockAge,
   getDateRangeBounds,
   getTodayIsoDate,
+  getWeekdayShort,
+  shiftIsoDate,
   type DashboardRange,
 } from '../utils/calculations.js';
-import { parseOptionalIsoDate } from '../utils/validation.js';
+import { parseOptionalIsoDate, resolveScopedHouseId } from '../utils/validation.js';
 
 const VALID_RANGES: DashboardRange[] = ['today', 'last_7_days', 'this_month', 'cumulative'];
 
@@ -35,10 +37,7 @@ export async function getDashboard(
     const referenceDate =
       parseOptionalIsoDate(req.query.date, 'date') ?? getTodayIsoDate();
     const houseIdFilter = req.query.houseId ? Number(req.query.houseId) : null;
-    const validHouseId =
-      houseIdFilter && Number.isInteger(houseIdFilter) && houseIdFilter > 0
-        ? houseIdFilter
-        : null;
+    const validHouseId = resolveScopedHouseId(req.user!, houseIdFilter);
 
     const { startDate, endDate } = getDateRangeBounds(range, referenceDate);
 
@@ -163,6 +162,23 @@ export async function getDashboard(
     const totalHeProduced = heStockSummary.totalHeProduced;
     const totalHeDispatched = heStockSummary.totalHeDispatched;
     const remainingHeStock = heStockSummary.remainingHeStock;
+
+    const heStockByHouse = await Promise.all(
+      activeHousesList.map(async (house) => {
+        const houseHe =
+          validHouseId === house.id
+            ? heStockSummary
+            : await getHeStockSummary({ houseId: house.id });
+        return {
+          houseId: house.id,
+          houseCode: house.houseCode,
+          houseName: house.houseName,
+          totalProduced: houseHe.totalHeProduced,
+          totalDispatched: houseHe.totalHeDispatched,
+          remainingHeStock: houseHe.remainingHeStock,
+        };
+      }),
+    );
 
     const feedStockByHouseSex = feedStockItems.map((item) => ({
       houseId: item.houseId,
@@ -330,6 +346,91 @@ export async function getDashboard(
       cumulativeMaleCulls: batches.reduce((acc, b) => acc + b.cumulativeMaleCulls, 0),
     };
 
+    // 9. Supervisor 7-day daily history + Today vs. Yesterday snapshot (for active batches)
+    const recentStart = shiftIsoDate(referenceDate, -6);
+    const [recentEggsRows, recentFeedRows] =
+      activeBatchIds.length > 0
+        ? await Promise.all([
+            db
+              .select({
+                collectionDate: eggProductionRecords.collectionDate,
+                hatchingEggs: eggProductionRecords.hatchingEggs,
+                commercialEggs: eggProductionRecords.commercialEggs,
+                jumboEggs: eggProductionRecords.jumboEggs,
+                crackEggs: eggProductionRecords.crackEggs,
+                kachaEggs: eggProductionRecords.kachaEggs,
+              })
+              .from(eggProductionRecords)
+              .where(
+                and(
+                  eq(eggProductionRecords.isDeleted, false),
+                  inArray(eggProductionRecords.batchId, activeBatchIds),
+                  gte(eggProductionRecords.collectionDate, recentStart),
+                  lte(eggProductionRecords.collectionDate, referenceDate),
+                ),
+              ),
+            db
+              .select({
+                feedDate: feedConsumptionRecords.feedDate,
+                quantityKg: feedConsumptionRecords.quantityKg,
+              })
+              .from(feedConsumptionRecords)
+              .where(
+                and(
+                  inArray(feedConsumptionRecords.batchId, activeBatchIds),
+                  gte(feedConsumptionRecords.feedDate, recentStart),
+                  lte(feedConsumptionRecords.feedDate, referenceDate),
+                ),
+              ),
+          ])
+        : [[], []];
+
+    const primaryBatch = activeBatches[0] ?? null;
+    const recentDays = Array.from({ length: 7 }, (_, offset) => {
+      const date = shiftIsoDate(referenceDate, -offset);
+      const dayEggs = recentEggsRows.filter((e) => e.collectionDate === date);
+      const hatchingEggs = dayEggs.reduce((acc, e) => acc + e.hatchingEggs, 0);
+      const totalEggsDay = dayEggs.reduce(
+        (acc, e) =>
+          acc + e.hatchingEggs + e.commercialEggs + e.jumboEggs + e.crackEggs + e.kachaEggs,
+        0,
+      );
+      const dayMort = allMortality.filter((m) => m.mortalityDate === date);
+      const depletion = dayMort.reduce(
+        (acc, m) => acc + m.femalesCount + m.femaleCulls + m.malesCount + m.maleCulls,
+        0,
+      );
+      let dayFeedCents = 0;
+      for (const f of recentFeedRows) {
+        if (f.feedDate === date) {
+          dayFeedCents += Math.round(Number(f.quantityKg) * 100);
+        }
+      }
+      const flockAge = primaryBatch
+        ? calculateFlockAge(primaryBatch.placementDate, primaryBatch.startingAgeWeeks, date)
+        : null;
+
+      return {
+        date,
+        weekday: getWeekdayShort(date),
+        weekDayLabel: flockAge ? flockAge.shortLabel : '—',
+        totalEggs: totalEggsDay,
+        hatchingEggs,
+        depletion,
+        feedKg: Number((dayFeedCents / 100).toFixed(2)),
+      };
+    });
+
+    const todayDay = recentDays[0];
+    const yesterdayDay = recentDays[1];
+    const todaySnapshot = {
+      ...todayDay,
+      totalEggsDelta: todayDay.totalEggs - yesterdayDay.totalEggs,
+      hatchingEggsDelta: todayDay.hatchingEggs - yesterdayDay.hatchingEggs,
+      depletionDelta: todayDay.depletion - yesterdayDay.depletion,
+      feedKgDelta: Number((todayDay.feedKg - yesterdayDay.feedKg).toFixed(2)),
+    };
+
     res.status(200).json({
       range,
       referenceDate,
@@ -352,10 +453,13 @@ export async function getDashboard(
         totalProduced: totalHeProduced,
         totalDispatched: totalHeDispatched,
         remainingHeStock,
+        byHouse: heStockByHouse,
       },
       feedStockByHouseSex,
       flock: flockSummary,
       batches,
+      todaySnapshot,
+      recentDays,
     });
   } catch (err) {
     next(err);

@@ -4,6 +4,7 @@ import { Analytics } from '@vercel/analytics/react';
 import { AppLoader } from './components/common/AppLoader';
 import { AppLayout } from './components/layout/AppLayout';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { ToastProvider } from './contexts/ToastContext';
 import { LoginPage } from './pages/auth/LoginPage';
 
 const DashboardPage = lazy(() =>
@@ -55,7 +56,14 @@ function AuthenticatedRoutes() {
         <Routes>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/add" element={<AddDataPage />} />
-          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route
+            path="/notifications"
+            element={
+              <OwnerRoute>
+                <NotificationsPage />
+              </OwnerRoute>
+            }
+          />
           <Route
             path="/reports"
             element={
@@ -99,10 +107,12 @@ function AuthenticatedRoutes() {
 export function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <AuthenticatedRoutes />
-        <Analytics />
-      </BrowserRouter>
+      <ToastProvider>
+        <BrowserRouter>
+          <AuthenticatedRoutes />
+          <Analytics />
+        </BrowserRouter>
+      </ToastProvider>
     </AuthProvider>
   );
 }

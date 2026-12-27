@@ -1,18 +1,34 @@
 import {
   AlertCircle,
-  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Egg,
   HeartPulse,
-  Loader2,
+  Lock,
   Wheat,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import { ApiError, createDailyProduction } from '../../services/apiClient';
 import type { DashboardBatchMetric } from '../../types';
-import { formatFlockAge, formatNumber, formatPercent } from '../../utils/flockMath';
+import {
+  formatFlockAge,
+  formatFlockAgeCompact,
+  formatNumber,
+  formatPercent,
+  getTodayIsoDate,
+  getWeekdayShort,
+} from '../../utils/flockMath';
+import {
+  EntryReceiptModal,
+  formatKg,
+  formatReceiptDate,
+  formatReceiptDatePill,
+  type ReceiptHeroStat,
+  type ReceiptSection,
+} from './EntryReceiptModal';
 
 function parseNonNegInt(raw: string): number {
   if (!raw.trim()) return 0;
@@ -33,7 +49,7 @@ interface DailyProductionBlockProps {
   onDailyDateChange: (date: string) => void;
   activeBatch: DashboardBatchMetric | null;
   initialLoading: boolean;
-  onSaved: (toast: { headline: string; details: string[] }) => void;
+  onDoneRedirect: () => void;
   onRefreshContext: (date: string) => Promise<void>;
 }
 
@@ -44,9 +60,21 @@ export function DailyProductionBlock({
   onDailyDateChange,
   activeBatch,
   initialLoading,
-  onSaved,
+  onDoneRedirect,
   onRefreshContext,
 }: DailyProductionBlockProps) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const isManager = user?.role === 'manager';
+  const todayIst = getTodayIsoDate();
+  const effectiveDate = isManager ? todayIst : dailyDate;
+
+  // Enforce IST today lock for managers if date drifts past midnight
+  useEffect(() => {
+    if (isManager && dailyDate !== todayIst) {
+      onDailyDateChange(todayIst);
+    }
+  }, [isManager, dailyDate, todayIst, onDailyDateChange]);
   const [femaleMortality, setFemaleMortality] = useState('');
   const [femaleCulls, setFemaleCulls] = useState('');
   const [maleMortality, setMaleMortality] = useState('');
@@ -62,19 +90,34 @@ export function DailyProductionBlock({
   const [dailyNotes, setDailyNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [duplicateConflictMsg, setDuplicateConflictMsg] = useState<string | null>(null);
-  const [sanityWarnings, setSanityWarnings] = useState<string[] | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [receiptWarnings, setReceiptWarnings] = useState<string[]>([]);
+  const [receiptDuplicateMsg, setReceiptDuplicateMsg] = useState<string | null>(null);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [savedSummary, setSavedSummary] = useState<string | null>(null);
 
   // Clear stale feedback when active house/batch or entry date changes
   useEffect(() => {
     setErrorMsg(null);
-    setDuplicateConflictMsg(null);
+    setReceiptDuplicateMsg(null);
+    setReceiptError(null);
   }, [activeBatch?.id, dailyDate]);
 
   const flockAgeLabel = useMemo(() => {
     if (!activeBatch) return 'No active batch';
-    return formatFlockAge(activeBatch.placementDate, activeBatch.startingAgeWeeks, dailyDate);
-  }, [activeBatch, dailyDate]);
+    return formatFlockAge(activeBatch.placementDate, activeBatch.startingAgeWeeks, effectiveDate);
+  }, [activeBatch, effectiveDate]);
+
+  const compactWeekDay = useMemo(() => {
+    if (!activeBatch) return null;
+    return formatFlockAgeCompact(
+      activeBatch.placementDate,
+      activeBatch.startingAgeWeeks,
+      effectiveDate,
+    );
+  }, [activeBatch, effectiveDate]);
+
+  const effectiveWeekday = useMemo(() => getWeekdayShort(effectiveDate), [effectiveDate]);
 
   const openingLiveFemales = activeBatch?.openingLiveFemales ?? 0;
   const openingLiveMales = activeBatch?.openingLiveMales ?? 0;
@@ -136,10 +179,11 @@ export function DailyProductionBlock({
     setFeedInputMode(nextMode);
   };
 
-  const submitDailyProduction = async (allowDuplicate: boolean, skipSanityCheck = false) => {
+  const validateAndOpenReview = () => {
     setErrorMsg(null);
-    setDuplicateConflictMsg(null);
-    setSanityWarnings(null);
+    setReceiptDuplicateMsg(null);
+    setReceiptError(null);
+    setSavedSummary(null);
 
     if (!activeBatch) {
       setErrorMsg('No active flock batch found for the selected house.');
@@ -192,34 +236,59 @@ export function DailyProductionBlock({
       return;
     }
 
-    if (!skipSanityCheck) {
-      const warnings: string[] = [];
-      if (hasEggs && openingLiveFemales > 0 && he > openingLiveFemales * 1.1) {
-        warnings.push(
-          `Hatching Eggs (${formatNumber(he)}) is more than 110% of today's live females (${formatNumber(openingLiveFemales)}).`,
-        );
-      }
-      if (hasFemaleFeed && openingLiveFemales > 0 && fFeed > openingLiveFemales * 0.35) {
-        warnings.push(
-          `Female Feed (${fFeed.toFixed(1)} kg) is over 350 g/bird for ${formatNumber(openingLiveFemales)} live females.`,
-        );
-      }
-      if (hasMaleFeed && openingLiveMales > 0 && mFeed > openingLiveMales * 0.35) {
-        warnings.push(
-          `Male Feed (${mFeed.toFixed(1)} kg) is over 350 g/bird for ${formatNumber(openingLiveMales)} live males.`,
-        );
-      }
-      if (warnings.length > 0) {
-        setSanityWarnings(warnings);
-        return;
-      }
+    const warnings: string[] = [];
+    if (hasEggs && openingLiveFemales > 0 && he > openingLiveFemales * 1.1) {
+      warnings.push(
+        `Hatching Eggs (${formatNumber(he)}) is more than 110% of today's live females (${formatNumber(openingLiveFemales)}).`,
+      );
     }
+    if (hasFemaleFeed && openingLiveFemales > 0 && fFeed > openingLiveFemales * 0.35) {
+      warnings.push(
+        `Female Feed (${fFeed.toFixed(1)} kg) is over 350 g/bird for ${formatNumber(openingLiveFemales)} live females.`,
+      );
+    }
+    if (hasMaleFeed && openingLiveMales > 0 && mFeed > openingLiveMales * 0.35) {
+      warnings.push(
+        `Male Feed (${mFeed.toFixed(1)} kg) is over 350 g/bird for ${formatNumber(openingLiveMales)} live males.`,
+      );
+    }
+
+    setReceiptWarnings(warnings);
+    setReviewOpen(true);
+  };
+
+  const handleConfirmSave = async (allowDuplicate = false) => {
+    if (!activeBatch) return;
+    setReceiptError(null);
+    if (!allowDuplicate) setReceiptDuplicateMsg(null);
+
+    const fMort = parseNonNegInt(femaleMortality);
+    const fCull = parseNonNegInt(femaleCulls);
+    const mMort = parseNonNegInt(maleMortality);
+    const mCull = parseNonNegInt(maleCulls);
+    const he = parseNonNegInt(hatchingEggs);
+    const com = parseNonNegInt(commercialEggs);
+    const jumbo = parseNonNegInt(jumboEggs);
+    const crack = parseNonNegInt(crackEggs);
+    const kacha = parseNonNegInt(kachaEggs);
+    const fFeed = femaleKgNum;
+    const mFeed = maleKgNum;
+
+    const hasDepletion = fMort + fCull + mMort + mCull > 0;
+    const hasEggs =
+      hatchingEggs.trim() !== '' ||
+      commercialEggs.trim() !== '' ||
+      jumboEggs.trim() !== '' ||
+      crackEggs.trim() !== '' ||
+      kachaEggs.trim() !== '';
+    const hasFemaleFeed = fFeed > 0;
+    const hasMaleFeed = mFeed > 0;
 
     setSaving(true);
     try {
       await createDailyProduction({
         batchId: activeBatch.id,
-        entryDate: dailyDate,
+        entryDate: effectiveDate,
         allowDuplicate,
         notes: dailyNotes.trim() || undefined,
         ...(hasDepletion
@@ -254,20 +323,6 @@ export function DailyProductionBlock({
           : {}),
       });
 
-      const details: string[] = [];
-      if (hasDepletion) details.push(`Mortality/Culls: F ${fMort}/${fCull} · M ${mMort}/${mCull}`);
-      if (hasEggs) {
-        const total = he + com + jumbo + crack + kacha;
-        details.push(`Eggs: ${formatNumber(total)} total (${formatNumber(he)} HE)`);
-      }
-      if (hasFemaleFeed) details.push(`Female Feed: ${fFeed.toFixed(1)} kg`);
-      if (hasMaleFeed) details.push(`Male Feed: ${mFeed.toFixed(1)} kg`);
-
-      const summaryParts: string[] = [];
-      if (hasEggs) summaryParts.push(`${formatNumber(he)} HE`);
-      if (hasFemaleFeed || hasMaleFeed) summaryParts.push(`${(fFeed + mFeed).toFixed(0)} kg feed`);
-      if (hasDepletion) summaryParts.push(`${fMort + fCull + mMort + mCull} mort/cull`);
-
       setFemaleMortality('');
       setFemaleCulls('');
       setMaleMortality('');
@@ -280,28 +335,163 @@ export function DailyProductionBlock({
       setFemaleFeedInput('');
       setMaleFeedInput('');
       setDailyNotes('');
-
-      onSaved({
-        headline: `Saved for ${activeBatch.houseName}${summaryParts.length > 0 ? ` · ${summaryParts.join(' · ')}` : ''}`,
-        details,
-      });
-
-      await onRefreshContext(dailyDate);
+      setReceiptDuplicateMsg(null);
+      setReceiptError(null);
+      setSavedSummary(
+        `${activeBatch.houseName} · ${activeBatch.batchCode} · ${formatReceiptDate(effectiveDate)}`,
+      );
+      void onRefreshContext(effectiveDate);
     } catch (err) {
       if (err instanceof ApiError && err.statusCode === 409) {
-        setDuplicateConflictMsg(err.message);
+        setReceiptDuplicateMsg(err.message);
+        toast.warning(err.message);
       } else {
-        setErrorMsg(err instanceof Error ? err.message : 'Could not save daily production.');
+        const msg = err instanceof Error ? err.message : 'Could not save daily production.';
+        setReceiptError(msg);
+        toast.error(msg);
       }
     } finally {
       setSaving(false);
     }
   };
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    await submitDailyProduction(false, false);
+    validateAndOpenReview();
   };
+
+  const receiptHeroStats = useMemo<ReceiptHeroStat[]>(() => {
+    const fMort = Math.max(0, parseNonNegInt(femaleMortality));
+    const fCull = Math.max(0, parseNonNegInt(femaleCulls));
+    const mMort = Math.max(0, parseNonNegInt(maleMortality));
+    const mCull = Math.max(0, parseNonNegInt(maleCulls));
+    const totalDepletion = fMort + fCull + mMort + mCull;
+    const totalCulls = fCull + mCull;
+
+    return [
+      {
+        label: 'Hatching Eggs (HE)',
+        value: formatNumber(heVal),
+        subtext: `HE ${formatPercent(heVal, totalEggsLive)} · HD ${formatPercent(totalEggsLive, openingLiveFemales)}`,
+        tone: 'green',
+      },
+      {
+        label: 'Total Depletion',
+        value: `${formatNumber(totalDepletion)} ${totalDepletion === 1 ? 'bird' : 'birds'}`,
+        subtext: `${fMort}F · ${mMort}M · ${totalCulls} Culls`,
+        tone: totalDepletion > 0 ? 'red' : 'slate',
+      },
+      {
+        label: 'Total Feed Given',
+        value: `${formatKg(totalFeedLiveKg)} kg`,
+        subtext: `F: ${formatKg(femaleKgNum)} kg · M: ${formatKg(maleKgNum)} kg`,
+        tone: 'amber',
+      },
+    ];
+  }, [
+    femaleMortality,
+    femaleCulls,
+    maleMortality,
+    maleCulls,
+    heVal,
+    totalEggsLive,
+    openingLiveFemales,
+    totalFeedLiveKg,
+    femaleKgNum,
+    maleKgNum,
+  ]);
+
+  const receiptSections = useMemo<ReceiptSection[]>(() => {
+    const sections: ReceiptSection[] = [];
+    const fMort = Math.max(0, parseNonNegInt(femaleMortality));
+    const fCull = Math.max(0, parseNonNegInt(femaleCulls));
+    const mMort = Math.max(0, parseNonNegInt(maleMortality));
+    const mCull = Math.max(0, parseNonNegInt(maleCulls));
+
+    const hasEggs =
+      hatchingEggs.trim() !== '' ||
+      commercialEggs.trim() !== '' ||
+      jumboEggs.trim() !== '' ||
+      crackEggs.trim() !== '' ||
+      kachaEggs.trim() !== '';
+
+    if (hasEggs) {
+      sections.push({
+        heading: 'EGGS COLLECTED',
+        rows: [
+          { label: 'Hatching Eggs (HE)', value: formatNumber(heVal), bold: true, accent: 'primary' },
+          { label: 'Commercial', value: formatNumber(comVal) },
+          { label: 'Jumbo', value: formatNumber(jumboVal) },
+          { label: 'Crack', value: formatNumber(crackVal), accent: 'alert' },
+          { label: 'Kacha', value: formatNumber(kachaVal), accent: 'alert' },
+          {
+            label: 'Total Eggs',
+            value: formatNumber(totalEggsLive),
+            bold: true,
+            dividerBefore: true,
+          },
+        ],
+      });
+    }
+
+    sections.push({
+      heading: 'DEPLETION DETAILS',
+      layout: 'grid2',
+      rows: [
+        { label: 'Female', value: `${fMort} mort / ${fCull} cull` },
+        { label: 'Male', value: `${mMort} mort / ${mCull} cull` },
+      ],
+    });
+
+    if (femaleKgNum > 0 || maleKgNum > 0) {
+      const feedRows: ReceiptSection['rows'] = [];
+      if (femaleKgNum > 0) {
+        feedRows.push({
+          label: 'Female Feed',
+          subtext: femaleGramsPerBird ? `(${femaleGramsPerBird} g/bird)` : undefined,
+          value: `${formatKg(femaleKgNum)} kg`,
+        });
+      }
+      if (maleKgNum > 0) {
+        feedRows.push({
+          label: 'Male Feed',
+          subtext: maleGramsPerBird ? `(${maleGramsPerBird} g/bird)` : undefined,
+          value: `${formatKg(maleKgNum)} kg`,
+        });
+      }
+      sections.push({ heading: 'FEED DETAILS', rows: feedRows });
+    }
+
+    if (dailyNotes.trim()) {
+      sections.push({
+        heading: 'NOTES',
+        rows: [{ label: 'Remarks', value: dailyNotes.trim(), accent: 'muted' }],
+      });
+    }
+
+    return sections;
+  }, [
+    femaleMortality,
+    femaleCulls,
+    maleMortality,
+    maleCulls,
+    hatchingEggs,
+    commercialEggs,
+    jumboEggs,
+    crackEggs,
+    kachaEggs,
+    heVal,
+    comVal,
+    jumboVal,
+    crackVal,
+    kachaVal,
+    totalEggsLive,
+    femaleKgNum,
+    maleKgNum,
+    femaleGramsPerBird,
+    maleGramsPerBird,
+    dailyNotes,
+  ]);
 
   return (
     <>
@@ -340,14 +530,32 @@ export function DailyProductionBlock({
                 <label htmlFor="daily-date" className="block text-xs font-semibold text-foreground">
                   Entry Date
                 </label>
-                <input
-                  id="daily-date"
-                  type="date"
-                  value={dailyDate}
-                  onChange={(e) => onDailyDateChange(e.target.value)}
-                  required
-                  className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                />
+                {isManager ? (
+                  <div
+                    id="daily-date"
+                    aria-readonly="true"
+                    className="mt-1 flex min-h-[46px] w-full items-center justify-between gap-2 rounded-lg border border-border bg-background/80 px-3 text-sm text-foreground"
+                  >
+                    <span className="truncate font-mono text-xs font-semibold sm:text-sm">
+                      {effectiveDate}
+                      {effectiveWeekday ? ` · ${effectiveWeekday}` : ''}
+                      {compactWeekDay ? ` · ${compactWeekDay}` : ''}
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      Today
+                    </span>
+                  </div>
+                ) : (
+                  <input
+                    id="daily-date"
+                    type="date"
+                    value={dailyDate}
+                    onChange={(e) => onDailyDateChange(e.target.value)}
+                    required
+                    className="mt-1 min-h-[46px] w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                )}
               </div>
 
               <div className="rounded-lg border border-border bg-background px-3.5 py-2.5">
@@ -732,44 +940,6 @@ export function DailyProductionBlock({
               />
             </div>
 
-            {duplicateConflictMsg && (
-              <div
-                role="alert"
-                className="space-y-3 rounded-lg border border-status-warning/50 bg-status-warning/10 p-3.5 text-xs text-foreground"
-              >
-                <div className="flex items-start gap-2">
-                  <AlertCircle
-                    className="mt-0.5 h-4 w-4 shrink-0 text-status-warning"
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="font-semibold text-foreground">{duplicateConflictMsg}</p>
-                    <p className="mt-0.5 text-[11px] text-muted">
-                      If this is an additional entry for the same day, confirm below.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void submitDailyProduction(true, true)}
-                    className="inline-flex min-h-[40px] items-center justify-center rounded-md bg-status-warning px-3.5 py-1.5 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-                  >
-                    Save Anyway (Add Extra Entry)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => setDuplicateConflictMsg(null)}
-                    className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-border bg-surface px-3.5 py-1.5 text-xs font-semibold text-foreground hover:bg-background"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-
             {errorMsg && (
               <div
                 role="alert"
@@ -785,8 +955,7 @@ export function DailyProductionBlock({
               disabled={saving || !activeBatch}
               className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-              <span>{saving ? 'Saving Daily Production...' : 'Save Daily Production'}</span>
+              <span>Review &amp; Save Daily Production</span>
             </button>
           </form>
         )}
@@ -805,71 +974,40 @@ export function DailyProductionBlock({
           <button
             type="button"
             disabled={saving}
-            onClick={() => void submitDailyProduction(false, false)}
+            onClick={validateAndOpenReview}
             className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-hover disabled:opacity-50"
           >
-            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-            <span>{saving ? 'Saving...' : 'Save'}</span>
+            <span>Save</span>
           </button>
         </div>
       )}
 
-      {/* Pre-Save Sanity Confirmation Modal (Extreme Outlier Guard) */}
-      {sanityWarnings && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/45 px-4"
-          onClick={() => setSanityWarnings(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="sanity-check-title"
-            className="w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-800">
-                <AlertTriangle className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div>
-                <h2
-                  id="sanity-check-title"
-                  className="font-display text-base font-bold text-foreground"
-                >
-                  Please Double-Check These Numbers
-                </h2>
-                <p className="mt-1 text-xs text-muted">
-                  One or more values look unusually high for today&apos;s flock size:
-                </p>
-              </div>
-            </div>
-
-            <ul className="mt-3.5 space-y-2 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs font-medium text-foreground">
-              {sanityWarnings.map((warning, idx) => (
-                <li key={idx}>• {warning}</li>
-              ))}
-            </ul>
-
-            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={() => setSanityWarnings(null)}
-                className="min-h-[44px] rounded-lg border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground hover:bg-surface"
-              >
-                Go Back &amp; Check
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void submitDailyProduction(false, true)}
-                className="min-h-[44px] rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary-hover disabled:opacity-50"
-              >
-                Yes, Numbers Are Correct — Save
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Review Receipt & Post-Save Confirmation Modal */}
+      <EntryReceiptModal
+        open={reviewOpen}
+        accent="daily"
+        title="Daily Production Review"
+        metadataLine={`${activeBatch?.houseName ?? 'House'}${activeBatch ? ` · ${activeBatch.batchCode}` : ''} · ${user?.fullName ?? 'Supervisor'}`}
+        dateBadge={formatReceiptDatePill(effectiveDate, compactWeekDay)}
+        heroStats={receiptHeroStats}
+        sections={receiptSections}
+        warnings={receiptWarnings}
+        duplicateConflict={receiptDuplicateMsg}
+        error={receiptError}
+        submitting={saving}
+        savedSummary={savedSummary}
+        onConfirm={(allowDup) => void handleConfirmSave(Boolean(allowDup))}
+        onCancel={() => {
+          setReviewOpen(false);
+          setReceiptDuplicateMsg(null);
+          setReceiptError(null);
+        }}
+        onDone={() => {
+          setReviewOpen(false);
+          setSavedSummary(null);
+          onDoneRedirect();
+        }}
+      />
     </>
   );
 }

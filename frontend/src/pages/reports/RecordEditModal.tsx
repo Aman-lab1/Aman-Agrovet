@@ -1,6 +1,8 @@
 import { Loader2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useToast } from '../../contexts/ToastContext';
 import {
+  ApiError,
   updateEggProduction,
   updateEggSale,
   updateFeedConsumption,
@@ -27,6 +29,7 @@ interface RecordEditModalProps {
 }
 
 export function RecordEditModal({ target, onClose, onSaved }: RecordEditModalProps) {
+  const { toast } = useToast();
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -156,7 +159,13 @@ export function RecordEditModal({ target, onClose, onSaved }: RecordEditModalPro
         onSaved(`Updated mortality & culls (${target.record.mortalityDate}).`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update record.');
+      const msg = err instanceof Error ? err.message : 'Failed to update record.';
+      setError(msg);
+      if (err instanceof ApiError && err.statusCode === 409) {
+        toast.warning(msg);
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setSaving(false);
     }

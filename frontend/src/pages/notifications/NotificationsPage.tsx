@@ -1,7 +1,9 @@
 import { Bell, Egg, PackagePlus, RefreshCw, Truck } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { OwnerOnlyNotice } from '../../components/common/OwnerOnlyNotice';
 import { PaginationBar } from '../../components/common/PaginationBar';
 import { ListSkeleton, RefreshingBar } from '../../components/common/Skeletons';
+import { useAuth } from '../../contexts/AuthContext';
 import { fetchHouses, fetchNotifications } from '../../services/apiClient';
 import type { House, NotificationFeedItem, NotificationType } from '../../types';
 
@@ -31,6 +33,7 @@ function formatRelativeTime(iso: string): string {
 }
 
 export function NotificationsPage() {
+  const { isOwner } = useAuth();
   const [items, setItems] = useState<NotificationFeedItem[]>([]);
   const [houses, setHouses] = useState<House[]>([]);
   const [activeChip, setActiveChip] = useState<FilterChip>('all');
@@ -41,6 +44,7 @@ export function NotificationsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const loadFeed = useCallback(async () => {
+    if (!isOwner) return;
     setLoading(true);
     setError(null);
     try {
@@ -55,7 +59,7 @@ export function NotificationsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isOwner]);
 
   useEffect(() => {
     void loadFeed();
@@ -77,6 +81,10 @@ export function NotificationsPage() {
     const start = (page - 1) * pageSize;
     return filtered.slice(start, start + pageSize);
   }, [filtered, page, pageSize]);
+
+  if (!isOwner) {
+    return <OwnerOnlyNotice moduleName="Notifications" />;
+  }
 
   return (
     <div className="mx-auto max-w-3xl space-y-5 pb-6">
